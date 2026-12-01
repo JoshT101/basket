@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en-AU">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#FFFDF9">
+<title>Basket</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="preload" href="fonts/Archivo.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div class="app">
+  <main class="scr">
+    <!-- Search: type anything, see both stores' prices side by side -->
+    <section class="page on" data-p="search">
+      <header class="top">
+        <h1>Search</h1>
+        <p class="meta" id="updated"></p>
+      </header>
+      <div class="searchbar">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        <input id="q" type="search" placeholder="Milk, Tim Tams, olive oil" autocomplete="off" enterkeyhint="search" aria-label="Search products">
+        <button class="scanBtn" id="scanBtn" aria-label="Scan a barcode"><svg viewBox="0 0 24 24"><path d="M4 7V5a1 1 0 0 1 1-1h2M17 4h2a1 1 0 0 1 1 1v2M20 17v2a1 1 0 0 1-1 1h-2M7 20H5a1 1 0 0 1-1-1v-2M8 8v8M11 8v8M14 8v8M17 8v8"/></svg></button>
+      </div>
+      <div class="filters" id="sortWrap" hidden>
+        <label class="select small"><span class="sr">Sort</span>
+          <select id="sortSel"><option value="match">Best match</option><option value="price">Lowest price</option><option value="unit">Price per kg or L</option></select>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+        </label>
+      </div>
+      <div class="list" id="results"></div>
+    </section>
+
+    <!-- Specials: this week's specials, biggest saving first -->
+    <section class="page" data-p="specials">
+      <header class="top"><h1>Specials</h1><p class="meta" id="specialsMeta"></p></header>
+      <div class="filters">
+        <label class="select"><span class="sr">Store</span>
+          <select id="storeSel"><option value="">Every store</option><option value="woolies">Woolworths</option><option value="coles">Coles</option><option value="aldi">ALDI</option><option value="iga">IGA</option></select>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+        </label>
+        <label class="select"><span class="sr">Aisle</span>
+          <select id="catSel"><option value="">Every aisle</option></select>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+        </label>
+        <label class="toggle"><input type="checkbox" id="halfOnly"><span>Half price</span></label>
+      </div>
+      <div class="list" id="specials"></div>
+    </section>
+
+    <!-- List: what you're buying, and what it costs at each store -->
+    <section class="page" data-p="list">
+      <header class="top"><h1>List</h1><p class="meta" id="listMeta"></p></header>
+      <div class="filters listBar">
+        <div class="seg" id="viewSeg" role="group" aria-label="List view">
+          <span class="thumb"></span>
+          <button aria-pressed="true" data-v="one">One list</button>
+          <button aria-pressed="false" data-v="store">By store</button>
+        </div>
+        <button class="ghost" id="pasteBtn">Paste a list</button>
+      </div>
+      <div id="totals"></div>
+      <div class="list" id="listItems"></div>
+      <div class="listActs" id="listActs">
+        <button class="ghost" id="shareBtn">Share list</button>
+        <button class="ghost danger" id="clearBtn">Clear list</button>
+      </div>
+    </section>
+  </main>
+
+  <nav class="tabs" id="tabs" role="tablist"><span class="pill" id="pill"></span></nav>
+</div>
+
+<!-- Product sheet -->
+<dialog id="sheet" class="sheet" aria-labelledby="sheetTitle"></dialog>
+
+<!-- Confirm (every remove asks first) -->
+<dialog id="confirm" class="confirm">
+  <h2 id="confirmTitle"></h2>
+  <p id="confirmText"></p>
+  <div class="acts"><button class="ghost" value="no" id="confirmNo">Cancel</button><button class="go" id="confirmYes"></button></div>
+</dialog>
+
+<!-- Paste a list -->
+<dialog id="paste" class="confirm">
+  <h2>Paste a list</h2>
+  <textarea id="pasteText" rows="7" placeholder="milk&#10;eggs&#10;2 bread&#10;tim tams"></textarea>
+  <div id="pasteReview"></div>
+  <div class="acts"><button class="ghost" id="pasteCancel">Cancel</button><button class="go" id="pasteGo">Find</button></div>
+</dialog>
+
+<!-- Barcode scanner -->
+<dialog id="scan" class="confirm scanDlg">
+  <video id="scanVideo" playsinline muted></video>
+  <p id="scanMsg"></p>
+  <div class="acts"><button class="ghost" id="scanClose">Close</button></div>
+</dialog>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script src="app.js" type="module"></script>
+</body>
+</html>

@@ -1,0 +1,68 @@
+# Every morning: fetch Woolworths, Coles and IGA prices, add ALDI from restock-prices, rebuild the app's data, publish to Cloudflare Pages.
+# Free: GitHub Actions (public repo = unlimited minutes) + Cloudflare Pages free plan.
+#
+# Price history and the last good raw files live on a separate 'data' branch (one commit, overwritten
+# each run), so the main branch never fills up with data.
+#
+# Needs two repo secrets: CLOUDFLARE_API_TOKEN (Pages: Edit) and CLOUDFLARE_ACCOUNT_ID.
+name: Daily prices
+on:
+  schedule:
+    - cron: '30 19 * * *'   # 6 am Adelaide time (summer), 5 am in winter
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency: daily-prices
+
+jobs:
+  prices:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Load yesterday's history
+        run: |
+          mkdir -p data/raw
+          if git fetch --depth 1 origin data; then
+            git archive origin/data | tar -x -C data
+          fi
+
+      - name: Fetch prices
+        id: scrape
+        continue-on-error: true   # a blocked store keeps yesterday's file; we still publish
+        env:
+          IGA_STORE_ID: ${{ vars.IGA_STORE_ID }}   # your local IGA (repo Settings > Variables)
+        run: node scraper/scrape.mjs
+
+      - name: Build app data
+        run: node scraper/build.mjs
+
+      - name: Save history to the data branch
+        run: |
+          cd data
+          rm -f scrape.log
+          git init -q -b data
+          git config user.name "price-bot"
+          git config user.email "price-bot@users.noreply.github.com"
+          git add history.json raw
+          git commit -qm "prices $(date -u +%F)"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" data
+
+      - name: Publish to Cloudflare Pages
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx --yes wrangler@3 pages deploy app --project-name basket-prices --branch main --commit-dirty=true
+
+      - name: Flag a failed store
+        if: steps.scrape.outcome == 'failure'
+        run: |
+          echo "::error::A store scrape failed or was blocked. The app is running on that store's last good prices."
+          exit 1

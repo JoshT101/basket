@@ -1,0 +1,7 @@
+# Scraped data lives on the 'data' branch, not main
+data/
+app/data/
+_ref/
+node_modules/
+.shots/
+.workflows/

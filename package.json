@@ -1,0 +1,13 @@
+{
+  "name": "basket",
+  "private": true,
+  "type": "module",
+  "description": "Woolworths, Coles, ALDI and IGA price comparison web app. No dependencies.",
+  "scripts": {
+    "scrape": "node scraper/scrape.mjs",
+    "scrape:quick": "node scraper/scrape.mjs --quick",
+    "build": "node scraper/build.mjs",
+    "test": "node --test scraper/",
+    "serve": "python -m http.server 8090 --directory app"
+  }
+}
