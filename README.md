@@ -20,7 +20,7 @@ phone's home screen. Costs $0 to run.
 | Store | Source | How fresh |
 |---|---|---|
 | Woolworths | Our own fetch | Daily |
-| Coles | Our own fetch, one page every 6 s. Products it misses come from restock-prices | Daily, or the date shown |
+| Coles | Our own fetch from a home PC (`tools/coles-pc.ps1`, daily task), because Coles blocks GitHub's servers. Products it misses come from restock-prices | Daily when the PC was on, or the date shown |
 | IGA | Our own fetch, for one store (`IGA_STORE_ID`). IGA stores set their own prices | Daily |
 | ALDI | [restock-prices](https://github.com/d-plenty/restock-prices). ALDI blocks our requests | Weekly (Thursday) |
 

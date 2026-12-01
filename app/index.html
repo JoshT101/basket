@@ -19,7 +19,8 @@
     <section class="page on" data-p="search">
       <header class="top">
         <h1>Search</h1>
-        <p class="meta" id="updated"></p>
+        <div class="topRight"><p class="meta" id="updated"></p>
+          <button class="storesBtn" id="storesBtn">All stores<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button></div>
       </header>
       <div class="searchbar">
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
@@ -49,6 +50,7 @@
         </label>
         <label class="toggle"><input type="checkbox" id="halfOnly"><span>Half price</span></label>
       </div>
+      <div class="list" id="specialsMine"></div>
       <div class="list" id="specials"></div>
     </section>
 
@@ -70,7 +72,9 @@
       </div>
       <div id="totals"></div>
       <div class="list" id="listItems"></div>
+      <div class="list" id="buyAgain"></div>
       <div class="listActs" id="listActs">
+        <button class="ghost" id="newShopBtn">New shop</button>
         <button class="ghost" id="shareBtn">Share list</button>
         <button class="ghost danger" id="clearBtn">Clear list</button>
       </div>
@@ -88,6 +92,13 @@
   <h2 id="confirmTitle"></h2>
   <p id="confirmText"></p>
   <div class="acts"><button class="ghost" value="no" id="confirmNo">Cancel</button><button class="go" id="confirmYes"></button></div>
+</dialog>
+
+<!-- My stores -->
+<dialog id="storesDlg" class="confirm">
+  <h2>My stores</h2>
+  <div id="storesList"></div>
+  <div class="acts"><button class="go" id="storesDone">Done</button></div>
 </dialog>
 
 <!-- Paste a list -->

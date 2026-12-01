@@ -52,6 +52,7 @@ async function load() {
   }
   $('#updated').textContent = 'Prices from ' + new Date(db.updated + 'T12:00:00').toLocaleDateString('en-AU', { weekday: 'short', day: 'numeric', month: 'short' });
   $('#catSel').insertAdjacentHTML('beforeend', db.cats.map((c, i) => `<option value="${i}">${esc(c)}</option>`).join(''));
+  renderStoresButton();
   renderSearch();
   renderSpecials();
   renderList();
@@ -63,11 +64,23 @@ async function load() {
 // with its date, and never counts as the cheapest or goes into totals while a current price exists.
 // Old specials are the risk: a half price that has since ended can linger in second-hand data.
 const stale = (r) => r[ASOF] && (Date.parse(db.updated) - Date.parse(r[ASOF])) / 864e5 > 2;
-const rowsOf = (it) => STORE_KEYS.map((s) => it.rows[s]).filter(Boolean);
+// My stores: the stores this person shops at (saved on the phone). Everything compares only these.
+const MY_KEY = 'basket.stores.v1';
+let myStores = new Set(JSON.parse(localStorage.getItem(MY_KEY) || 'null') || STORE_KEYS);
+const myKeys = () => STORE_KEYS.filter((s) => myStores.has(s));
+const allRowsOf = (it) => STORE_KEYS.map((s) => it.rows[s]).filter(Boolean);
+const rowsOf = (it) => myKeys().map((s) => it.rows[s]).filter(Boolean);
+const countOf = (it) => rowsOf(it).length;
 const inStock = (it) => rowsOf(it).filter((r) => r[STOCK]);
 // The prices we trust for comparing: current ones, or old ones only when nothing current exists.
 const trusted = (it) => { const all = inStock(it), fresh = all.filter((r) => !stale(r)); return fresh.length ? fresh : all; };
-const cheapest = (it) => [...trusted(it)].sort((a, b) => a[PRICE] - b[PRICE])[0] || it.main;
+const cheapest = (it) => [...trusted(it)].sort((a, b) => a[PRICE] - b[PRICE])[0] || rowsOf(it)[0] || it.main;
+const lowOf = (it) => cheapest(it)[PRICE];
+// Cheapest price per kg / L / each across my stores, as text ('$1.70 / L'), or ''.
+function unitText(it) {
+  const r = trusted(it).filter((x) => x[UPRICE] != null).sort((a, b) => a[UPRICE] - b[UPRICE])[0];
+  return r ? `${money(r[UPRICE])} / ${r[UPER] === 'ea' ? 'each' : r[UPER]}` : '';
+}
 // The single cheapest trusted store, or null when it ties with another (no 'winner' to bold).
 function winner(it) {
   const s = [...trusted(it)].sort((a, b) => a[PRICE] - b[PRICE]);
@@ -106,7 +119,10 @@ function priceLines(it) {
   return rowsOf(it).map((r) => {
     const s = storeOf(r);
     const tag = r[WAS] ? `<span class="tag">${r[DEAL] === '1/2 price' ? '½' : 'Sale'}</span>` : '';
-    const old = stale(r) ? `<small class="when">${shortDate(r[ASOF])}</small>` : '';
+    // Old prices are faint. The date only shows when an old price is the lowest on the row: that's the
+    // one someone might trust by mistake (a half price that has since ended).
+    const low = Math.min(...rowsOf(it).filter((x) => x[STOCK]).map((x) => x[PRICE]));
+    const old = stale(r) && r[PRICE] <= low ? `<small class="when">${shortDate(r[ASOF])}</small>` : '';
     return `<span class="price${r === best ? ' best' : ''}${stale(r) ? ' old' : ''}">${old}${stale(r) ? '' : tag}${money(r[PRICE])}${mark(s)}</span>`;
   }).join('');
 }
@@ -115,7 +131,7 @@ function rowHtml(it, sub) {
   const r = it.main;
   return `<button class="row" data-k="${esc(it.key)}">
     ${thumb(it)}
-    <span class="nm"><span class="t">${esc(cleanName(r))}</span><small>${esc(sub ?? [r[SIZE], db.cats[it.cat]].filter(Boolean).join(' · '))}</small></span>
+    <span class="nm"><span class="t">${esc(cleanName(r))}</span><small>${esc(sub ?? [r[SIZE], unitText(it) || db.cats[it.cat]].filter(Boolean).join(' · '))}</small></span>
     <span class="prices">${priceLines(it)}</span>
   </button>`;
 }
@@ -141,6 +157,9 @@ function pagedList(el, list, sub) {
   more();
 }
 
+// Fresh aisles: a plain 'milk' or 'bread' usually means the everyday fresh one.
+const FRESH = /fruit|veg|dairy|egg|bakery|meat|poultry|seafood|deli/i;
+
 // ---------- search ----------
 const q = $('#q');
 let searchTimer;
@@ -153,15 +172,19 @@ function findItems(text) {
   if (!terms.length) return [];
   const last = terms[terms.length - 1];
   const word = new RegExp('\\b' + last.replace(/[^a-z0-9]/g, ''));
+  // The whole last word, at the very end ('white bread', not 'crispbreads').
+  const endWord = new RegExp('\\b' + last.replace(/[^a-z0-9]/g, '') + 's?$');
   const hits = [];
   for (const it of items) {
-    if (!terms.every((t) => it.text.includes(t))) continue;
-    // Items sold at more stores first (the everyday version of a thing), then names ending with the
-    // search word (grocery names end with the thing itself: 'Full Cream Milk', not 'Milk Chocolate Bar'),
-    // then any whole-word match, then shorter names.
+    if (!countOf(it) || !terms.every((t) => it.text.includes(t))) continue;
+    // Names ending with the search word first (grocery names end with the thing itself: 'Full Cream Milk',
+    // not 'Milk Chocolate Bar'), weighed against how many stores sell it (the everyday version of a thing),
+    // then shorter names. Checked: 'milk' gives milk, 'tim tam original' gives the 200g pack at 4 stores.
     const n = it.name;
-    const score = (4 - it.count) * 600 + (n.endsWith(last) || n.endsWith(last + 's') ? 0 : word.test(n) ? 1 : 2) * 400 + n.length;
-    hits.push([score, it.low, it]);
+    const tier = endWord.test(n) ? 0 : word.test(n) ? 1 : 2;
+    const fresh = FRESH.test(db.cats[it.cat] || '') ? -150 : 0; // a nudge towards the everyday fresh one
+    const score = tier * 500 + (4 - countOf(it)) * 300 + fresh + n.length;
+    hits.push([score, lowOf(it), it]);
   }
   hits.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
   return hits.map((h) => h[2]);
@@ -173,10 +196,10 @@ function renderSearch() {
   if (!q.value.trim()) return renderHome(el);
   let hits = findItems(q.value);
   const sort = $('#sortSel').value;
-  if (sort === 'price') hits = [...hits].sort((a, b) => a.low - b.low);
+  if (sort === 'price') hits = [...hits].sort((a, b) => lowOf(a) - lowOf(b));
   if (sort === 'unit') {
     // Per kg / L / each, only comparing like with like: items without a unit price go last.
-    const up = (it) => Math.min(...rowsOf(it).filter((r) => r[UPRICE] != null).map((r) => r[UPRICE]), Infinity);
+    const up = (it) => Math.min(...trusted(it).filter((r) => r[UPRICE] != null).map((r) => r[UPRICE]), Infinity);
     hits = [...hits].sort((a, b) => up(a) - up(b));
   }
   if (!hits.length) {
@@ -184,16 +207,13 @@ function renderSearch() {
     el.innerHTML = `<div class="empty"><b>Nothing found for '${esc(q.value.trim())}'</b>Try one word, like a brand or 'yoghurt'.</div>`;
     return;
   }
-  pagedList(el, hits, sort === 'unit' ? (it) => {
-    const r = [...rowsOf(it)].filter((x) => x[UPRICE] != null).sort((a, b) => a[UPRICE] - b[UPRICE])[0];
-    return [it.main[SIZE], r ? `${money(r[UPRICE])} / ${r[UPER] === 'ea' ? 'each' : r[UPER]}` : ''].filter(Boolean).join(' · ');
-  } : undefined);
+  pagedList(el, hits);
 }
 
 // Search home: your watchlist (with what changed since you last looked), then what's in the data.
 function renderHome(el) {
-  const watched = watch.map((w) => [w, itemOf.get(w.k)]).filter(([, it]) => it);
-  const counts = STORE_KEYS.filter((s) => db.stores[s]).map((s) => `${db.stores[s].toLocaleString('en-AU')} ${STORES[s].name}`).join(', ');
+  const watched = watch.map((w) => [w, itemOf.get(w.k)]).filter(([, it]) => it && countOf(it));
+  const counts = myKeys().filter((s) => db.stores[s]).map((s) => `${db.stores[s].toLocaleString('en-AU')} ${STORES[s].name}`).join(', ');
   const credit = '<p class="credit">ALDI prices, some Coles prices and past price history come from <a href="https://github.com/d-plenty/restock-prices" target="_blank" rel="noopener">Restock</a>, an open-source price project.</p>';
   if (!watched.length) {
     el.onclick = null;
@@ -242,26 +262,34 @@ function weekStart() {
 function renderSpecials() {
   const cat = $('#catSel').value, store = $('#storeSel').value, half = $('#halfOnly').checked;
   const since = weekStart();
-  const list = [];
+  // Things this person cares about: on the list, watched, or bought before.
+  const mine = new Set([...list.map((x) => x.k), ...watch.map((w) => w.k), ...Object.keys(bought)].filter(Boolean).map((k) => itemOf.get(k)?.key));
+  const all = [], yours = [];
   for (const r of db.rows) {
-    if (!r[WAS] || !r[STOCK]) continue;
+    if (!r[WAS] || !r[STOCK] || !myStores.has(storeOf(r))) continue;
     if (stale(r) && r[ASOF] < since) continue;
     if (store && storeOf(r) !== store) continue;
     if (cat !== '' && r[CAT] !== Number(cat)) continue;
     const off = (r[WAS] - r[PRICE]) / r[WAS];
     if (half && off < 0.49) continue;
-    list.push([off, r]);
+    (mine.has(itemOf.get(r[ID])?.key) ? yours : all).push([off, r]);
   }
-  list.sort((a, b) => b[0] - a[0]);
-  $('#specialsMeta').textContent = `${list.length.toLocaleString('en-AU')} on special`;
-  const el = $('#specials');
-  if (!list.length) { el.onclick = null; el.innerHTML = '<div class="empty"><b>No specials here</b>Try another store or aisle.</div>'; return; }
-  // Each special shows as its item (so you still see other stores' prices), saving underneath.
-  pagedList(el, list.map(([, r]) => ({ ...itemOf.get(r[ID]), _r: r })), (it) => {
+  all.sort((a, b) => b[0] - a[0]);
+  yours.sort((a, b) => b[0] - a[0]);
+  $('#specialsMeta').textContent = `${(all.length + yours.length).toLocaleString('en-AU')} on special`;
+  const sub = (it) => {
     const r = it._r;
     const off = Math.round(((r[WAS] - r[PRICE]) / r[WAS]) * 100);
     return `${STORES[storeOf(r)].name} · ${off}% off, was ${money(r[WAS])}${r[FAKE] ? ' · was-price looks inflated' : ''}${stale(r) ? ` · as of ${shortDate(r[ASOF])}` : ''}`;
-  });
+  };
+  // Each special shows as its item (so you still see other stores' prices), saving underneath.
+  const asItems = (l) => l.map(([, r]) => ({ ...itemOf.get(r[ID]), _r: r }));
+  const mineEl = $('#specialsMine');
+  mineEl.innerHTML = yours.length ? `<h2 class="sect">Yours</h2>${asItems(yours).map((it) => rowHtml(it, sub(it))).join('')}<h2 class="sect">Everything else</h2>` : '';
+  mineEl.onclick = (e) => { const row = e.target.closest('.row'); if (row) openSheet(row.dataset.k); };
+  const el = $('#specials');
+  if (!all.length) { el.onclick = null; el.innerHTML = yours.length ? '' : '<div class="empty"><b>No specials here</b>Try another store or aisle.</div>'; return; }
+  pagedList(el, asItems(all), sub);
 }
 
 // ---------- list (saved on this phone) ----------
@@ -269,6 +297,16 @@ const LIST_KEY = 'basket.list.v1';
 // Entries: { k, n, done } for a product, or { t, n, done } for a plain typed item with no product yet.
 let list = JSON.parse(localStorage.getItem(LIST_KEY) || '[]');
 let listView = 'one';
+let planKey = null; // which shop plan the person picked ('coles' or 'coles+aldi'); null = the suggested one
+
+// Bought before: every item ticked off, with how often, for 'Buy again' and 'Yours' specials.
+const BOUGHT_KEY = 'basket.bought.v1';
+let bought = JSON.parse(localStorage.getItem(BOUGHT_KEY) || '{}'); // { itemKey: { n, last } }
+function noteBought(k) {
+  const e = (bought[k] ??= { n: 0, last: '' });
+  e.n++; e.last = db.updated;
+  localStorage.setItem(BOUGHT_KEY, JSON.stringify(bought));
+}
 const saveList = () => { localStorage.setItem(LIST_KEY, JSON.stringify(list)); renderList(); };
 // List entries are keyed by item (group) so they survive a product moving between groups less often.
 const inList = (k) => { const it = itemOf.get(k); return it && list.find((x) => itemOf.get(x.k) === it); };
@@ -323,6 +361,45 @@ $('#viewSeg').addEventListener('click', (e) => {
   renderList();
 });
 
+// The cheapest way to buy the list from a set of shops: each item from whichever of those shops has it
+// cheapest (current prices first). Returns { total, missing, pick: Map(entry -> row) }.
+function costAt(stores, entries) {
+  let total = 0, missing = 0;
+  const pick = new Map();
+  for (const x of entries) {
+    const it = itemOf.get(x.k);
+    const avail = stores.map((s) => it.rows[s]).filter((r) => r?.[STOCK]);
+    const fresh = avail.filter((r) => !stale(r));
+    const r = (fresh.length ? fresh : avail).sort((a, b) => a[PRICE] - b[PRICE])[0];
+    if (r) { total += r[PRICE] * x.n; pick.set(x, r); } else missing++;
+  }
+  return { total, missing, pick };
+}
+
+// Shop plans: the best single shop, the best pair, and (if it's worth it) every shop.
+// Nobody visits four shops to save $3, so the extra trips only show when they save at least $1.
+function shopPlans(entries) {
+  const keys = myKeys();
+  const better = (a, b) => a.missing - b.missing || a.total - b.total;
+  const singles = keys.map((s) => ({ key: s, stores: [s], ...costAt([s], entries) })).sort(better);
+  const pairs = [];
+  for (let i = 0; i < keys.length; i++) for (let j = i + 1; j < keys.length; j++) {
+    pairs.push({ key: `${keys[i]}+${keys[j]}`, stores: [keys[i], keys[j]], ...costAt([keys[i], keys[j]], entries) });
+  }
+  pairs.sort(better);
+  const plans = [];
+  if (singles[0]) plans.push({ ...singles[0], label: 'One shop' });
+  const pair = pairs[0];
+  if (pair && (pair.missing < singles[0].missing || singles[0].total - pair.total >= 1)) plans.push({ ...pair, label: 'Two shops' });
+  if (keys.length > 2) {
+    const every = { key: keys.join('+'), stores: keys, ...costAt(keys, entries), label: 'Every shop' };
+    const used = new Set([...every.pick.values()].map(storeOf)).size;
+    const prev = plans[plans.length - 1];
+    if (used > 2 && (every.missing < prev.missing || prev.total - every.total >= 1)) plans.push(every);
+  }
+  return { plans, singles };
+}
+
 function renderList() {
   const all = list.filter((x) => x.t || itemOf.has(x.k));
   const live = all.filter((x) => !x.t); // products, with prices
@@ -331,31 +408,31 @@ function renderList() {
   $('#listCount').textContent = count || '';
   $('#listMeta').textContent = all.length ? `${count} to get` : '';
   $('#listActs').hidden = !all.length;
+  $('#newShopBtn').hidden = !all.some((x) => x.done);
   $('#viewSeg').hidden = !live.length;
+  renderBuyAgain();
   if (!all.length) {
     $('#totals').innerHTML = '';
     $('#listItems').innerHTML = '<div class="empty"><b>Your list is empty</b></div>';
     return;
   }
-  // Totals: the cheapest mix across stores, then everything from one store.
-  let mix = 0;
-  const per = Object.fromEntries(STORE_KEYS.map((s) => [s, { sum: 0, miss: 0 }]));
-  for (const x of live) {
-    const it = itemOf.get(x.k);
-    mix += cheapest(it)[PRICE] * x.n;
-    for (const s of STORE_KEYS) {
-      const r = it.rows[s];
-      if (r?.[STOCK]) per[s].sum += r[PRICE] * x.n; else per[s].miss++;
-    }
-  }
-  const singles = STORE_KEYS.filter((s) => per[s].miss < live.length); // skip stores with none of it
-  const complete = singles.filter((s) => !per[s].miss).sort((a, b) => per[a].sum - per[b].sum)[0];
-  const save = complete && per[complete].sum - mix >= 0.5 ? `<span class="save">Saves ${money(per[complete].sum - mix)}</span>` : '';
-  const noPrice = typed.length ? ` · ${plural(typed.length, 'item')} without a price` : '';
-  $('#totals').innerHTML = !live.length ? '' : `<div class="totals">
-    <div class="tot best"><span>Cheapest mix<small>Buy each item where it's cheapest${noPrice}</small></span>${save}<b>${money(mix)}</b></div>
-    ${singles.map((s) => `<div class="tot"><span>All at ${STORES[s].name}${per[s].miss ? `<small>${plural(per[s].miss, 'item')} not stocked</small>` : ''}</span><b>${money(per[s].sum)}</b></div>`).join('')}
-  </div>`;
+
+  // 1. Shop plans. The picked plan decides where each item comes from, here and in 'By store'.
+  const { plans, singles } = shopPlans(live);
+  const plan = plans.find((p) => p.key === planKey) || singles.find((p) => p.key === planKey) || plans[plans.length > 1 ? 1 : 0];
+  const names = (p) => p.stores.map((s) => STORES[s].name).join(' + ');
+  const one = plans[0];
+  const noPrice = typed.length ? `${plural(typed.length, 'item')} without a price` : '';
+  const planRow = (p) => {
+    const save = p !== one && one.total - p.total >= 0.5 ? `<span class="save">Saves ${money(one.total - p.total)}</span>` : '';
+    const notes = [p.missing ? `${plural(p.missing, 'item')} not stocked` : ''].filter(Boolean).join(' · ');
+    return `<button class="tot plan${p === plan ? ' on' : ''}" data-plan="${p.key}" aria-pressed="${p === plan}">
+      <span>${p.label}: ${names(p)}${notes ? `<small>${notes}</small>` : ''}</span>${save}<b>${money(p.total)}</b></button>`;
+  };
+  // Each shop's own total, tucked away (handy when one shop is closest).
+  const each = singles.filter((p) => p.missing < live.length).map((p) => `<button class="tot plan small${p === plan ? ' on' : ''}" data-plan="${p.key}" aria-pressed="${p === plan}"><span>${STORES[p.key].name}${p.missing ? `<small>${plural(p.missing, 'item')} not stocked</small>` : ''}</span><b>${money(p.total)}</b></button>`).join('');
+  $('#totals').innerHTML = !live.length ? '' : `<div class="totals">${plans.map(planRow).join('')}
+    <details class="each"><summary>Each shop</summary>${each}</details></div>${noPrice ? `<p class="chartNote">${noPrice}</p>` : ''}`;
 
   const stepper = (x) => `<span class="stepper"><button data-act="minus" aria-label="One less"><svg viewBox="0 0 24 24"><path d="M6 12h12"/></svg></button><output>${x.n}</output><button data-act="plus" aria-label="One more"><svg viewBox="0 0 24 24"><path d="M12 6v12M6 12h12"/></svg></button></span>`;
   const check = (x) => `<button class="check" data-act="tick" aria-label="${x.done ? 'Untick' : 'Tick off'}"><svg viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg></button>`;
@@ -363,32 +440,67 @@ function renderList() {
     // A typed item: tapping it searches for it, and the product picked replaces it.
     if (x.t) return `<div class="li${x.done ? ' done' : ''}" data-i="${list.indexOf(x)}">${check(x)}
       <span class="nm" data-act="find"><span class="t">${esc(x.t)}</span><small>No price</small></span>${stepper(x)}<span class="prices"></span></div>`;
-    const it = itemOf.get(x.k), b = cheapest(it), win = winner(it);
-    const where = it.count > 1 ? (win ? `cheapest at ${STORES[storeOf(win)].name}` : 'same price at several') : `${STORES[storeOf(it.main)].name} only`;
+    const it = itemOf.get(x.k), r = plan.pick.get(x);
+    const where = !r ? `not at ${names(plan)}` : listView === 'one' && plan.stores.length > 1 ? STORES[storeOf(r)].name : '';
     return `<div class="li${x.done ? ' done' : ''}" data-i="${list.indexOf(x)}">
       ${check(x)}
-      <span class="nm" data-act="open"><span class="t">${esc(cleanName(it.main))}</span><small>${esc([it.main[SIZE], listView === 'one' ? where : ''].filter(Boolean).join(' · '))}</small></span>
+      <span class="nm" data-act="open"><span class="t">${esc(cleanName(it.main))}</span><small>${esc([it.main[SIZE], where].filter(Boolean).join(' · '))}</small></span>
       ${stepper(x)}
-      <span class="prices"><span class="price best">${money(b[PRICE] * x.n)}${mark(storeOf(b))}</span></span>
+      <span class="prices">${r ? `<span class="price best${stale(r) ? ' old' : ''}">${money(r[PRICE] * x.n)}${mark(storeOf(r))}</span>` : ''}</span>
     </div>`;
   };
   const todo = live.filter((x) => !x.done), done = all.filter((x) => x.done);
   const todoTyped = typed.filter((x) => !x.done);
   let html = '';
   if (listView === 'store') {
-    // Split by store: each item under the store where it's cheapest, for the cheapest-mix trip.
-    for (const s of STORE_KEYS) {
-      const here = todo.filter((x) => storeOf(cheapest(itemOf.get(x.k))) === s);
+    // Split by store: each item under the shop the picked plan buys it from.
+    for (const s of plan.stores) {
+      const here = todo.filter((x) => plan.pick.get(x) && storeOf(plan.pick.get(x)) === s);
       if (!here.length) continue;
-      const sub = here.reduce((n, x) => n + cheapest(itemOf.get(x.k))[PRICE] * x.n, 0);
+      const sub = here.reduce((n, x) => n + plan.pick.get(x)[PRICE] * x.n, 0);
       html += `<h2 class="sect">${mark(s)}${STORES[s].name}<span>${money(sub)}</span></h2>${here.map(li).join('')}`;
     }
+    const nowhere = todo.filter((x) => !plan.pick.get(x));
+    if (nowhere.length) html += `<h2 class="sect">Not at these shops</h2>${nowhere.map(li).join('')}`;
     if (todoTyped.length) html += `<h2 class="sect">No price</h2>${todoTyped.map(li).join('')}`;
   } else html = [...todo, ...todoTyped].sort((a, b) => list.indexOf(a) - list.indexOf(b)).map(li).join('');
   // Ticked items recede to the bottom.
   if (done.length) html += `<p class="doneHead">In the trolley</p>${done.map(li).join('')}`;
   $('#listItems').innerHTML = html;
 }
+
+// Picking a plan (or one shop under 'Each shop') changes where each item comes from.
+$('#totals').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-plan]'); if (!b) return;
+  planKey = b.dataset.plan;
+  renderList();
+});
+
+// 7. Buy again: things ticked off before that aren't on the list now, most often bought first.
+function renderBuyAgain() {
+  const onList = new Set(list.map((x) => x.k && itemOf.get(x.k)?.key));
+  const again = Object.entries(bought)
+    .map(([k, v]) => [itemOf.get(k), v]).filter(([it]) => it && countOf(it) && !onList.has(it.key))
+    .sort((a, b) => b[1].n - a[1].n || (b[1].last > a[1].last ? 1 : -1)).slice(0, 8);
+  $('#buyAgain').innerHTML = again.length ? `<h2 class="sect">Buy again</h2>${again.map(([it]) => {
+    const b = cheapest(it);
+    return `<div class="li again"><span class="nm" data-k="${esc(it.key)}"><span class="t">${esc(cleanName(it.main))}</span><small>${esc(it.main[SIZE])}</small></span>
+      <span class="price">${money(b[PRICE])}${mark(storeOf(b))}</span>
+      <button class="addOne" data-k="${esc(it.key)}" aria-label="Add ${esc(cleanName(it.main))}"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button></div>`;
+  }).join('')}` : '';
+}
+$('#buyAgain').addEventListener('click', (e) => {
+  const add = e.target.closest('.addOne');
+  if (add) { addToList(add.dataset.k); toast(`Added ${cleanName(itemOf.get(add.dataset.k).main)}`); return; }
+  const nm = e.target.closest('.nm[data-k]'); if (nm) openSheet(nm.dataset.k);
+});
+
+// 3. New shop: untick everything and keep the list, for the same shop next week.
+$('#newShopBtn').addEventListener('click', () => {
+  for (const x of list) x.done = false;
+  saveList();
+  toast('Ready for a new shop');
+});
 
 $('#listItems').addEventListener('click', async (e) => {
   const act = e.target.closest('[data-act]')?.dataset.act; if (!act) return;
@@ -402,7 +514,7 @@ $('#listItems').addEventListener('click', async (e) => {
     renderSearch();
     return;
   }
-  if (act === 'tick') x.done = !x.done;
+  if (act === 'tick') { x.done = !x.done; if (x.done && x.k) noteBought(itemOf.get(x.k)?.key ?? x.k); }
   if (act === 'plus') x.n++;
   if (act === 'minus') {
     if (x.n > 1) x.n--;
@@ -447,7 +559,6 @@ async function importSharedList() {
 // Paste a list: one thing per line or comma, '2 milk' or 'milk x2' for quantities. Each line shows its
 // best match with the next few as alternatives, so nothing lands on the list without being seen.
 const pasteDlg = $('#paste');
-const FRESH = /fruit|veg|dairy|egg|bakery|meat|poultry|seafood|deli/i;
 let pasteRows = [];
 $('#pasteBtn').addEventListener('click', () => {
   $('#pasteText').value = '';
@@ -545,6 +656,7 @@ async function openSheet(k) {
 
 function fillSheet(k) {
   const it = itemOf.get(k), r = it.main;
+  const shown = countOf(it) ? rowsOf(it) : allRowsOf(it); // a scanned product only sold elsewhere still shows
   sheet.dataset.k = it.key;
   const best = winner(it);
   const storeRow = (x) => {
@@ -562,8 +674,8 @@ function fillSheet(k) {
   const lead = best || cheapest(it);
   const timing = { good: ['good', 'Good time to buy'], wait: ['wait', 'Wait if you can'], usual: ['usual', 'About its usual price'] }[lead[TIMING]];
   if (timing) chips.push(`<span class="chip ${timing[0]}">${timing[1]}</span>`);
-  for (const x of rowsOf(it)) if (x[FAKE]) chips.push(`<span class="chip fake">${STORES[storeOf(x)].name} was-price looks inflated</span>`);
-  const hsr = rowsOf(it).find((x) => x[HSR])?.[HSR];
+  for (const x of shown) if (x[FAKE]) chips.push(`<span class="chip fake">${STORES[storeOf(x)].name} was-price looks inflated</span>`);
+  const hsr = allRowsOf(it).find((x) => x[HSR])?.[HSR];
   if (hsr) chips.push(`<span class="chip usual">${hsr} health stars</span>`);
   const swaps = swapsFor(it);
   const e = inList(it.key), w = watching(it.key);
@@ -572,8 +684,8 @@ function fillSheet(k) {
     <button class="close" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
     <div class="shHead">${thumb(it, false)}
       <h2 id="sheetTitle">${esc(cleanName(r))}<small>${esc([r[SIZE], db.cats[it.cat]].filter(Boolean).join(' · '))}</small></h2></div>
-    <div class="stores">${rowsOf(it).map(storeRow).join('')}</div>
-    ${it.count === 1 ? `<p class="chartNote">Only found at ${STORES[storeOf(r)].name}.</p>` : ''}
+    <div class="stores">${shown.map(storeRow).join('')}</div>
+    <p class="chartNote">${shown.length === 1 ? `Only found at ${STORES[storeOf(shown[0])].name}. ` : ''}Online prices: shelf prices can differ${it.rows.iga && myStores.has('iga') && db.notes?.iga ? `, and IGA prices are for ${esc(db.notes.iga)}` : ''}.</p>
     ${chips.length ? `<div class="chips">${chips.join('')}</div>` : ''}
     <h3>Price history</h3><div id="chart"><p class="chartNote">Loading</p></div>
     ${swaps.length ? `<h3>Cheaper per ${swaps[0].per === 'ea' ? 'item' : swaps[0].per}</h3>${swaps.map((s) => `<button class="swap" data-k="${esc(s.it.key)}">${thumb(s.it)}<span class="nm"><span class="t">${esc(cleanName(s.r))}</span><small>${esc(s.r[SIZE])} · ${STORES[storeOf(s.r)].name} · ${money(s.r[PRICE])}</small></span><span class="per">${money(s.r[UPRICE])} / ${s.per === 'ea' ? 'each' : s.per}</span></button>`).join('')}` : ''}
@@ -696,6 +808,32 @@ function barcodeKey(code) {
   const d = String(code).replace(/\D/g, '');
   return d.slice(0, -1).padStart(12, '0').slice(-12);
 }
+
+// ---------- my stores ----------
+const storesDlg = $('#storesDlg');
+function renderStoresButton() {
+  const n = myStores.size;
+  $('#storesBtn').firstChild.textContent = n === STORE_KEYS.length ? 'All stores' : myKeys().map((s) => STORES[s].name).join(', ');
+  // The Specials store filter only offers my stores.
+  const sel = $('#storeSel'), was = sel.value;
+  sel.innerHTML = '<option value="">Every store</option>' + myKeys().map((s) => `<option value="${s}">${STORES[s].name}</option>`).join('');
+  sel.value = myStores.has(was) ? was : '';
+}
+$('#storesBtn').addEventListener('click', () => {
+  $('#storesList').innerHTML = STORE_KEYS.map((s) => `<label class="storeOpt">${mark(s)}<span>${STORES[s].name}</span>
+    <input type="checkbox" value="${s}"${myStores.has(s) ? ' checked' : ''}><i class="sw" aria-hidden="true"></i></label>`).join('');
+  storesDlg.showModal();
+});
+$('#storesDone').addEventListener('click', () => {
+  const picked = [...storesDlg.querySelectorAll('input:checked')].map((i) => i.value);
+  if (!picked.length) { toast('Pick at least one store'); return; }
+  myStores = new Set(picked);
+  localStorage.setItem(MY_KEY, JSON.stringify(picked));
+  planKey = null;
+  storesDlg.close();
+  renderStoresButton();
+  renderSearch(); renderSpecials(); renderList();
+});
 
 // ---------- confirm + toast ----------
 const conf = $('#confirm');

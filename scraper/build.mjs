@@ -94,7 +94,9 @@ const rows = all.map((p) => {
 
 await mkdir('app/data', { recursive: true });
 const counts = Object.fromEntries(Object.entries(byStore).map(([s, l]) => [s, l.length]));
-await writeFile('app/data/products.json', JSON.stringify({ updated: date, stores: counts, cats, rows }));
+// Shown in the app's 'shelf prices can differ' note. Set IGA_STORE_NAME along with IGA_STORE_ID.
+const notes = { iga: process.env.IGA_STORE_NAME || 'IGA Local Grocer Gilbert Street, Adelaide' };
+await writeFile('app/data/products.json', JSON.stringify({ updated: date, stores: counts, cats, rows, notes }));
 
 // Barcode -> group, loaded only when someone opens the scanner.
 const barcodes = {};

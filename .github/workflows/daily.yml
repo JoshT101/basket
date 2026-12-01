@@ -38,6 +38,17 @@ jobs:
           if git fetch --depth 1 origin data; then
             git archive origin/data | tar -x -C data
           fi
+          # Coles prices fetched from a home PC by tools/coles-pc.ps1 (Coles blocks GitHub's servers), if newer.
+          if git fetch --depth 1 origin coles-data; then
+            git show origin/coles-data:coles.json > /tmp/coles-pc.json
+            node -e "
+              const fs = require('fs');
+              const pc = JSON.parse(fs.readFileSync('/tmp/coles-pc.json', 'utf8'));
+              let ours = { date: '' };
+              try { ours = JSON.parse(fs.readFileSync('data/raw/coles.json', 'utf8')); } catch {}
+              if (pc.date >= (ours.date || '')) { fs.copyFileSync('/tmp/coles-pc.json', 'data/raw/coles.json'); console.log('Using Coles prices from the PC, ' + pc.date); }
+            "
+          fi
 
       - name: Fetch prices
         id: scrape
@@ -49,6 +60,8 @@ jobs:
         run: node scraper/scrape.mjs
 
       - name: Build app data
+        env:
+          IGA_STORE_NAME: ${{ vars.IGA_STORE_NAME }}
         run: node scraper/build.mjs
 
       - name: Save history to the data branch
