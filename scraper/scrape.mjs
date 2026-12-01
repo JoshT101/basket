@@ -52,7 +52,9 @@ await Promise.all(Object.entries(STORES).map(async ([store, { scrape, budget }])
     await writeFile(`data/raw/${store}.json`, JSON.stringify({ date, items }));
     console.log(`${store}: ${items.length} products in ${Math.round((Date.now() - started) / 1000)}s`);
   } catch (err) {
-    if (err instanceof BlockedError) {
+    // A store that stops answering (timeouts) is treated like a block: it happens from GitHub's servers.
+    const blocked = err instanceof BlockedError || err.name === 'TimeoutError' || /no answer/.test(err.message);
+    if (blocked) {
       // Expected sometimes (Coles blocks GitHub's servers): a warning on the run, no email.
       // The app keeps that store's last good prices.
       console.log(`::warning::${store} blocked the fetch (stopping, not working around it). Using its last good prices.`);
