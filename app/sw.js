@@ -1,6 +1,6 @@
 // Offline support. The app shell is cached on install; price data is served from cache straight
 // away and refreshed in the background, so the app opens instantly even on weak signal.
-const SHELL = 'basket-shell-v5';
+const SHELL = 'basket-shell-v6';
 const DATA = 'basket-data';
 const FILES = ['./', 'index.html', 'app.css', 'app.js', 'fonts/Archivo.woff2', 'icon.svg', 'manifest.webmanifest'];
 

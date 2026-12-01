@@ -5,3 +5,4 @@ _ref/
 node_modules/
 .shots/
 .workflows/
+app/_proto/

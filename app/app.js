@@ -114,27 +114,72 @@ function storeUrl(r) {
 }
 
 
-function priceLines(it) {
-  const best = winner(it);
-  return rowsOf(it).map((r) => {
-    const s = storeOf(r);
-    const tag = r[WAS] ? `<span class="tag">${r[DEAL] === '1/2 price' ? '½' : 'Sale'}</span>` : '';
-    // Old prices are faint. The date only shows when an old price is the lowest on the row: that's the
-    // one someone might trust by mistake (a half price that has since ended).
-    const low = Math.min(...rowsOf(it).filter((x) => x[STOCK]).map((x) => x[PRICE]));
-    const old = stale(r) && r[PRICE] <= low ? `<small class="when">${shortDate(r[ASOF])}</small>` : '';
-    return `<span class="price${r === best ? ' best' : ''}${stale(r) ? ' old' : ''}">${old}${stale(r) ? '' : tag}${money(r[PRICE])}${mark(s)}</span>`;
-  }).join('');
+// The shelf row (picked 01-12-2026 from three prototypes): bigger photo, the cheapest price large with
+// its store and the next cheapest underneath, and an Add button that becomes a stepper.
+// opts.r features a particular store's price (Specials shows the store that's on special);
+// opts.note replaces the 'next cheapest' line (the watchlist shows 'Down $0.50').
+const dealText = (r) => (r[DEAL] === '1/2 price' ? '½ price' : `Save ${money(r[WAS] - r[PRICE])}`);
+
+function controlHtml(it) {
+  const e = inList(it.key);
+  if (e) return `<span class="ctl qty"><button data-a="minus" aria-label="One less"><svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button><output>${e.n}</output><button data-a="plus" aria-label="One more"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button></span>`;
+  return `<button class="ctl addPill" data-a="plus"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Add</button>`;
 }
 
-function rowHtml(it, sub) {
-  const r = it.main;
-  return `<button class="row" data-k="${esc(it.key)}">
+function rowHtml(it, opts = {}) {
+  const r = opts.r || cheapest(it), s = storeOf(r);
+  // A real tie: two or more current prices equal at the bottom (old second-hand prices don't count).
+  const tr = [...trusted(it)].sort((a, b) => a[PRICE] - b[PRICE]);
+  const tie = !opts.r && tr.length > 1 && tr[0][PRICE] === tr[1][PRICE];
+  // Next cheapest elsewhere, so the comparison is still on the row.
+  const next = trusted(it).filter((x) => x !== r).sort((a, b) => a[PRICE] - b[PRICE])[0];
+  const where = tie ? 'Same price at several' : STORES[s].name;
+  const line = opts.note ?? (next ? `next ${money(next[PRICE])} at ${STORES[storeOf(next)].name}` : '');
+  const old = stale(r) ? ` · ${shortDate(r[ASOF])}` : '';
+  return `<article class="row" data-k="${esc(it.key)}" tabindex="0">
     ${thumb(it)}
-    <span class="nm"><span class="t">${esc(cleanName(r))}</span><small>${esc(sub ?? [r[SIZE], unitText(it) || db.cats[it.cat]].filter(Boolean).join(' · '))}</small></span>
-    <span class="prices">${priceLines(it)}</span>
-  </button>`;
+    <div class="info">
+      <span class="t">${esc(cleanName(it.main))}</span>
+      <small>${esc([it.main[SIZE], unitText(it)].filter(Boolean).join(' · '))}</small>
+      <div class="bottom">
+        <div class="buy">
+          ${r[WAS] && !stale(r) ? `<span class="badge">${dealText(r)}</span>` : ''}
+          <span class="big${stale(r) ? ' old' : ''}">${money(r[PRICE])}${r[WAS] ? `<s>${money(r[WAS])}</s>` : ''}</span>
+          <span class="sub">${tie ? '' : mark(s)}${esc(where + old)}${line ? ` · ${esc(line)}` : ''}</span>
+        </div>
+        ${controlHtml(it)}
+      </div>
+    </div>
+  </article>`;
 }
+
+// Taps inside any list of rows: Add / stepper buttons change the list in place, anything else opens
+// the product. Returns true when it handled the tap.
+async function rowTap(e) {
+  const a = e.target.closest('[data-a]');
+  const row = e.target.closest('.row');
+  if (!row) return false;
+  const it = itemOf.get(row.dataset.k);
+  if (a) {
+    const entry = inList(it.key);
+    if (a.dataset.a === 'plus') {
+      addToList(it.key);
+      if (!entry) toast(`Added ${cleanName(it.main)}`);
+    } else if (entry.n > 1) { entry.n--; saveList(); }
+    else {
+      if (!(await confirmBox('Remove from list?', cleanName(it.main), 'Remove'))) return true;
+      list = list.filter((x) => x !== entry); saveList();
+    }
+    // Update every row showing this product (it can be on screen twice, e.g. 'Yours' and below).
+    document.querySelectorAll(`.row[data-k="${CSS.escape(it.key)}"] .ctl`).forEach((c) => { c.outerHTML = controlHtml(it); });
+    return true;
+  }
+  openSheet(row.dataset.k);
+  return true;
+}
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && e.target.matches?.('.row')) openSheet(e.target.dataset.k);
+});
 
 function showSkeleton(el) { el.innerHTML = '<div class="sk"><i></i><i></i><i></i></div>'.repeat(7); }
 
@@ -145,14 +190,13 @@ function pagedList(el, list, sub) {
     const next = list.slice(shown, shown + 50);
     shown += next.length;
     $('.more', el)?.remove();
-    el.insertAdjacentHTML('beforeend', next.map((it) => rowHtml(it, sub?.(it))).join('') +
+    el.insertAdjacentHTML('beforeend', next.map((it) => rowHtml(it, sub?.(it) || {})).join('') +
       (shown < list.length ? `<button class="more">Show more (${list.length - shown})</button>` : ''));
   };
   el.innerHTML = '';
   el.onclick = (e) => {
     if (e.target.closest('.more')) return more();
-    const row = e.target.closest('.row');
-    if (row) openSheet(row.dataset.k);
+    rowTap(e);
   };
   more();
 }
@@ -190,11 +234,26 @@ function findItems(text) {
   return hits.map((h) => h[2]);
 }
 
+// Aisle chips: the aisles this search's results come from, most common first. Tapping one filters.
+let aisle = null, lastQuery = '';
+$('#chips').addEventListener('click', (e) => {
+  const c = e.target.closest('.chip'); if (!c) return;
+  aisle = c.dataset.cat === '' ? null : Number(c.dataset.cat);
+  renderSearch();
+});
+
 function renderSearch() {
   const el = $('#results');
   $('#sortWrap').hidden = !q.value.trim();
   if (!q.value.trim()) return renderHome(el);
+  if (q.value.trim() !== lastQuery) { aisle = null; lastQuery = q.value.trim(); }
   let hits = findItems(q.value);
+  const counts = new Map();
+  for (const it of hits) if (db.cats[it.cat] !== 'Other') counts.set(it.cat, (counts.get(it.cat) || 0) + 1);
+  const top = [...counts].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([c]) => c);
+  $('#chips').innerHTML = top.length > 1 ? [`<button class="chip${aisle == null ? ' on' : ''}" data-cat="">All</button>`,
+    ...top.map((c) => `<button class="chip${aisle === c ? ' on' : ''}" data-cat="${c}">${esc(db.cats[c])}</button>`)].join('') : '';
+  if (aisle != null) hits = hits.filter((it) => it.cat === aisle);
   const sort = $('#sortSel').value;
   if (sort === 'price') hits = [...hits].sort((a, b) => lowOf(a) - lowOf(b));
   if (sort === 'unit') {
@@ -225,8 +284,8 @@ function renderHome(el) {
     if (w.seen == null || now === w.seen) return '';
     return now < w.seen ? `Down ${money(w.seen - now)}` : `Up ${money(now - w.seen)}`;
   };
-  el.innerHTML = `<h2 class="sect">Watching</h2>` + watched.map(([w, it]) => rowHtml(it, [it.main[SIZE], changeOf(w, it)].filter(Boolean).join(' · '))).join('') + credit;
-  el.onclick = (e) => { const row = e.target.closest('.row'); if (row) openSheet(row.dataset.k); };
+  el.innerHTML = `<h2 class="sect">Watching</h2>` + watched.map(([w, it]) => rowHtml(it, { note: changeOf(w, it) || undefined })).join('') + credit;
+  el.onclick = rowTap;
   // Seen now: next visit shows changes from today's prices.
   for (const [w, it] of watched) w.seenNext = cheapest(it)[PRICE];
 }
@@ -277,16 +336,17 @@ function renderSpecials() {
   all.sort((a, b) => b[0] - a[0]);
   yours.sort((a, b) => b[0] - a[0]);
   $('#specialsMeta').textContent = `${(all.length + yours.length).toLocaleString('en-AU')} on special`;
+  // The row features the store with the special; the line underneath says how good it is.
   const sub = (it) => {
     const r = it._r;
     const off = Math.round(((r[WAS] - r[PRICE]) / r[WAS]) * 100);
-    return `${STORES[storeOf(r)].name} · ${off}% off, was ${money(r[WAS])}${r[FAKE] ? ' · was-price looks inflated' : ''}${stale(r) ? ` · as of ${shortDate(r[ASOF])}` : ''}`;
+    return { r, note: `${off}% off${r[FAKE] ? ' · was-price looks inflated' : ''}` };
   };
   // Each special shows as its item (so you still see other stores' prices), saving underneath.
   const asItems = (l) => l.map(([, r]) => ({ ...itemOf.get(r[ID]), _r: r }));
   const mineEl = $('#specialsMine');
   mineEl.innerHTML = yours.length ? `<h2 class="sect">Yours</h2>${asItems(yours).map((it) => rowHtml(it, sub(it))).join('')}<h2 class="sect">Everything else</h2>` : '';
-  mineEl.onclick = (e) => { const row = e.target.closest('.row'); if (row) openSheet(row.dataset.k); };
+  mineEl.onclick = rowTap;
   const el = $('#specials');
   if (!all.length) { el.onclick = null; el.innerHTML = yours.length ? '' : '<div class="empty"><b>No specials here</b>Try another store or aisle.</div>'; return; }
   pagedList(el, asItems(all), sub);
@@ -307,7 +367,12 @@ function noteBought(k) {
   e.n++; e.last = db.updated;
   localStorage.setItem(BOUGHT_KEY, JSON.stringify(bought));
 }
-const saveList = () => { localStorage.setItem(LIST_KEY, JSON.stringify(list)); renderList(); };
+const saveList = () => {
+  localStorage.setItem(LIST_KEY, JSON.stringify(list));
+  renderList();
+  // Keep Add buttons on other screens in step with the list.
+  document.querySelectorAll('.row .ctl').forEach((c) => { const it = itemOf.get(c.closest('.row').dataset.k); if (it) c.outerHTML = controlHtml(it); });
+};
 // List entries are keyed by item (group) so they survive a product moving between groups less often.
 const inList = (k) => { const it = itemOf.get(k); return it && list.find((x) => itemOf.get(x.k) === it); };
 

@@ -27,11 +27,12 @@
         <input id="q" type="search" placeholder="Milk, Tim Tams, olive oil" autocomplete="off" enterkeyhint="search" aria-label="Search products">
         <button class="scanBtn" id="scanBtn" aria-label="Scan a barcode"><svg viewBox="0 0 24 24"><path d="M4 7V5a1 1 0 0 1 1-1h2M17 4h2a1 1 0 0 1 1 1v2M20 17v2a1 1 0 0 1-1 1h-2M7 20H5a1 1 0 0 1-1-1v-2M8 8v8M11 8v8M14 8v8M17 8v8"/></svg></button>
       </div>
-      <div class="filters" id="sortWrap" hidden>
+      <div class="chiprow" id="sortWrap" hidden>
         <label class="select small"><span class="sr">Sort</span>
           <select id="sortSel"><option value="match">Best match</option><option value="price">Lowest price</option><option value="unit">Price per kg or L</option></select>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
         </label>
+        <div class="chips" id="chips"></div>
       </div>
       <div class="list" id="results"></div>
     </section>
