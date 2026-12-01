@@ -230,3 +230,10 @@ dialog[open]::backdrop{background:rgba(18,18,18,.32)}
 .pr select{width:100%;font-size:16px}
 .filters[hidden]{display:none}
 .price .when{font-size:11px;color:var(--faint);font-weight:400}
+
+/* quick add on the List tab */
+.sugg{margin:-2px 0 8px}
+.sugg:empty{display:none}
+.sg{display:flex;align-items:center;gap:10px;width:100%;min-height:52px;padding:8px 4px;border-bottom:1px solid var(--line);text-align:left}
+@media (hover:hover){.sg:hover{background:var(--hover)}}
+.sg.plain .t{color:var(--muted)}

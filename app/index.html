@@ -55,6 +55,11 @@
     <!-- List: what you're buying, and what it costs at each store -->
     <section class="page" data-p="list">
       <header class="top"><h1>List</h1><p class="meta" id="listMeta"></p></header>
+      <form class="searchbar" id="addForm" autocomplete="off">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+        <input id="addQ" type="text" placeholder="Add an item" enterkeyhint="done" aria-label="Add an item">
+      </form>
+      <div class="sugg" id="addSugg"></div>
       <div class="filters listBar">
         <div class="seg" id="viewSeg" role="group" aria-label="List view">
           <span class="thumb"></span>

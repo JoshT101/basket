@@ -266,7 +266,8 @@ function renderSpecials() {
 
 // ---------- list (saved on this phone) ----------
 const LIST_KEY = 'basket.list.v1';
-let list = JSON.parse(localStorage.getItem(LIST_KEY) || '[]'); // [{ k, n, done }]
+// Entries: { k, n, done } for a product, or { t, n, done } for a plain typed item with no product yet.
+let list = JSON.parse(localStorage.getItem(LIST_KEY) || '[]');
 let listView = 'one';
 const saveList = () => { localStorage.setItem(LIST_KEY, JSON.stringify(list)); renderList(); };
 // List entries are keyed by item (group) so they survive a product moving between groups less often.
@@ -275,7 +276,43 @@ const inList = (k) => { const it = itemOf.get(k); return it && list.find((x) => 
 function addToList(k, n = 1) {
   const e = inList(k);
   if (e) e.n += n; else list.push({ k: itemOf.get(k)?.key ?? k, n, done: false });
+  // Picked a product for a typed item: it replaces the typed one.
+  if (replacing) { list = list.filter((x) => x !== replacing); replacing = null; }
   saveList();
+}
+let replacing = null;
+
+// ---------- quick add: type in the List tab ----------
+const addQ = $('#addQ'), sugg = $('#addSugg');
+let addTimer, addOptions = [];
+addQ.addEventListener('input', () => { clearTimeout(addTimer); addTimer = setTimeout(showSuggestions, 100); });
+function showSuggestions() {
+  const text = addQ.value.trim();
+  if (!text) { sugg.innerHTML = ''; addOptions = []; return; }
+  // Same picks as Paste a list: everyday fresh items first, then the best matches.
+  const hits = findItems(text);
+  const fresh = hits.filter((it) => FRESH.test(db.cats[it.cat] || ''));
+  addOptions = [...new Set([...fresh.slice(0, 2), ...hits])].slice(0, 5);
+  sugg.innerHTML = addOptions.map((it, i) => {
+    const b = cheapest(it);
+    return `<button class="sg" data-i="${i}"><span class="nm"><span class="t">${esc(cleanName(it.main))}</span><small>${esc(it.main[SIZE])}</small></span><span class="price">${money(b[PRICE])}${mark(storeOf(b))}</span></button>`;
+  }).join('') + `<button class="sg plain" data-i="-1"><span class="nm"><span class="t">Add '${esc(text)}'</span></span></button>`;
+}
+sugg.addEventListener('click', (e) => {
+  const b = e.target.closest('.sg'); if (!b) return;
+  addChosen(Number(b.dataset.i));
+});
+// Enter adds the top match; the field stays open for the next item.
+$('#addForm').addEventListener('submit', (e) => {
+  e.preventDefault();
+  if (addQ.value.trim()) { showSuggestions(); addChosen(addOptions.length ? 0 : -1); }
+});
+function addChosen(i) {
+  const text = addQ.value.trim();
+  if (i >= 0) { addToList(addOptions[i].key); toast(`Added ${cleanName(addOptions[i].main)}`); }
+  else { list.push({ t: text, n: 1, done: false }); saveList(); toast(`Added ${text}`); }
+  addQ.value = ''; sugg.innerHTML = ''; addOptions = [];
+  addQ.focus();
 }
 
 $('#viewSeg').addEventListener('click', (e) => {
@@ -287,15 +324,17 @@ $('#viewSeg').addEventListener('click', (e) => {
 });
 
 function renderList() {
-  const live = list.filter((x) => itemOf.has(x.k));
-  const count = live.filter((x) => !x.done).length;
+  const all = list.filter((x) => x.t || itemOf.has(x.k));
+  const live = all.filter((x) => !x.t); // products, with prices
+  const typed = all.filter((x) => x.t); // typed items without a product yet
+  const count = all.filter((x) => !x.done).length;
   $('#listCount').textContent = count || '';
-  $('#listMeta').textContent = live.length ? `${count} to get` : '';
-  $('#listActs').hidden = !live.length;
+  $('#listMeta').textContent = all.length ? `${count} to get` : '';
+  $('#listActs').hidden = !all.length;
   $('#viewSeg').hidden = !live.length;
-  if (!live.length) {
+  if (!all.length) {
     $('#totals').innerHTML = '';
-    $('#listItems').innerHTML = '<div class="empty"><b>Your list is empty</b>Search for something and add it, or paste a list.</div>';
+    $('#listItems').innerHTML = '<div class="empty"><b>Your list is empty</b></div>';
     return;
   }
   // Totals: the cheapest mix across stores, then everything from one store.
@@ -312,22 +351,29 @@ function renderList() {
   const singles = STORE_KEYS.filter((s) => per[s].miss < live.length); // skip stores with none of it
   const complete = singles.filter((s) => !per[s].miss).sort((a, b) => per[a].sum - per[b].sum)[0];
   const save = complete && per[complete].sum - mix >= 0.5 ? `<span class="save">Saves ${money(per[complete].sum - mix)}</span>` : '';
-  $('#totals').innerHTML = `<div class="totals">
-    <div class="tot best"><span>Cheapest mix<small>Buy each item where it's cheapest</small></span>${save}<b>${money(mix)}</b></div>
+  const noPrice = typed.length ? ` · ${plural(typed.length, 'item')} without a price` : '';
+  $('#totals').innerHTML = !live.length ? '' : `<div class="totals">
+    <div class="tot best"><span>Cheapest mix<small>Buy each item where it's cheapest${noPrice}</small></span>${save}<b>${money(mix)}</b></div>
     ${singles.map((s) => `<div class="tot"><span>All at ${STORES[s].name}${per[s].miss ? `<small>${plural(per[s].miss, 'item')} not stocked</small>` : ''}</span><b>${money(per[s].sum)}</b></div>`).join('')}
   </div>`;
 
+  const stepper = (x) => `<span class="stepper"><button data-act="minus" aria-label="One less"><svg viewBox="0 0 24 24"><path d="M6 12h12"/></svg></button><output>${x.n}</output><button data-act="plus" aria-label="One more"><svg viewBox="0 0 24 24"><path d="M12 6v12M6 12h12"/></svg></button></span>`;
+  const check = (x) => `<button class="check" data-act="tick" aria-label="${x.done ? 'Untick' : 'Tick off'}"><svg viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg></button>`;
   const li = (x) => {
+    // A typed item: tapping it searches for it, and the product picked replaces it.
+    if (x.t) return `<div class="li${x.done ? ' done' : ''}" data-i="${list.indexOf(x)}">${check(x)}
+      <span class="nm" data-act="find"><span class="t">${esc(x.t)}</span><small>No price</small></span>${stepper(x)}<span class="prices"></span></div>`;
     const it = itemOf.get(x.k), b = cheapest(it), win = winner(it);
     const where = it.count > 1 ? (win ? `cheapest at ${STORES[storeOf(win)].name}` : 'same price at several') : `${STORES[storeOf(it.main)].name} only`;
-    return `<div class="li${x.done ? ' done' : ''}" data-k="${esc(x.k)}">
-      <button class="check" data-act="tick" aria-label="${x.done ? 'Untick' : 'Tick off'}"><svg viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg></button>
+    return `<div class="li${x.done ? ' done' : ''}" data-i="${list.indexOf(x)}">
+      ${check(x)}
       <span class="nm" data-act="open"><span class="t">${esc(cleanName(it.main))}</span><small>${esc([it.main[SIZE], listView === 'one' ? where : ''].filter(Boolean).join(' · '))}</small></span>
-      <span class="stepper"><button data-act="minus" aria-label="One less"><svg viewBox="0 0 24 24"><path d="M6 12h12"/></svg></button><output>${x.n}</output><button data-act="plus" aria-label="One more"><svg viewBox="0 0 24 24"><path d="M12 6v12M6 12h12"/></svg></button></span>
+      ${stepper(x)}
       <span class="prices"><span class="price best">${money(b[PRICE] * x.n)}${mark(storeOf(b))}</span></span>
     </div>`;
   };
-  const todo = live.filter((x) => !x.done), done = live.filter((x) => x.done);
+  const todo = live.filter((x) => !x.done), done = all.filter((x) => x.done);
+  const todoTyped = typed.filter((x) => !x.done);
   let html = '';
   if (listView === 'store') {
     // Split by store: each item under the store where it's cheapest, for the cheapest-mix trip.
@@ -337,7 +383,8 @@ function renderList() {
       const sub = here.reduce((n, x) => n + cheapest(itemOf.get(x.k))[PRICE] * x.n, 0);
       html += `<h2 class="sect">${mark(s)}${STORES[s].name}<span>${money(sub)}</span></h2>${here.map(li).join('')}`;
     }
-  } else html = todo.map(li).join('');
+    if (todoTyped.length) html += `<h2 class="sect">No price</h2>${todoTyped.map(li).join('')}`;
+  } else html = [...todo, ...todoTyped].sort((a, b) => list.indexOf(a) - list.indexOf(b)).map(li).join('');
   // Ticked items recede to the bottom.
   if (done.length) html += `<p class="doneHead">In the trolley</p>${done.map(li).join('')}`;
   $('#listItems').innerHTML = html;
@@ -345,14 +392,22 @@ function renderList() {
 
 $('#listItems').addEventListener('click', async (e) => {
   const act = e.target.closest('[data-act]')?.dataset.act; if (!act) return;
-  const k = e.target.closest('.li').dataset.k, x = list.find((y) => y.k === k);
-  if (act === 'open') return openSheet(k);
+  const x = list[Number(e.target.closest('.li').dataset.i)];
+  if (act === 'open') return openSheet(x.k);
+  if (act === 'find') {
+    // Look the typed item up; adding a product from the results replaces it.
+    replacing = x;
+    q.value = x.t;
+    showTab('search');
+    renderSearch();
+    return;
+  }
   if (act === 'tick') x.done = !x.done;
   if (act === 'plus') x.n++;
   if (act === 'minus') {
     if (x.n > 1) x.n--;
     else {
-      if (!(await confirmBox('Remove from list?', cleanName(itemOf.get(k).main), 'Remove'))) return;
+      if (!(await confirmBox('Remove from list?', x.t || cleanName(itemOf.get(x.k).main), 'Remove'))) return;
       list = list.filter((y) => y !== x);
     }
   }
@@ -367,7 +422,7 @@ $('#clearBtn').addEventListener('click', async () => {
 
 // Share: the list rides in the link itself (#l=id*qty,id*qty), so friends need no account.
 $('#shareBtn').addEventListener('click', async () => {
-  const url = `${location.origin}${location.pathname}#l=${list.map((x) => `${x.k}*${x.n}`).join(',')}`;
+  const url = `${location.origin}${location.pathname}#l=${list.map((x) => `${x.t ? 't:' + encodeURIComponent(x.t) : x.k}*${x.n}`).join(',')}`;
   try {
     if (navigator.share) await navigator.share({ title: 'Shopping list', url });
     else { await navigator.clipboard.writeText(url); toast('Link copied'); }
@@ -377,10 +432,14 @@ $('#shareBtn').addEventListener('click', async () => {
 async function importSharedList() {
   const m = location.hash.match(/^#l=(.+)$/); if (!m) return;
   history.replaceState(null, '', location.pathname);
-  const incoming = m[1].split(',').map((p) => p.split('*')).filter(([k]) => itemOf.has(k));
+  const incoming = m[1].split(',').map((p) => p.split('*')).filter(([k]) => itemOf.has(k) || k.startsWith('t:'));
   if (!incoming.length) return;
   if (await confirmBox('Add a shared list?', `${plural(incoming.length, 'item')} will be added to your list.`, 'Add items', false)) {
-    for (const [k, n] of incoming) addToList(k, Number(n) || 1);
+    for (const [k, n] of incoming) {
+      if (k.startsWith('t:')) list.push({ t: decodeURIComponent(k.slice(2)), n: Number(n) || 1, done: false });
+      else addToList(k, Number(n) || 1);
+    }
+    saveList();
     showTab('list');
   }
 }
@@ -685,6 +744,7 @@ const btns = TABS.map(([k, label, d], i) => {
   return b;
 });
 function showTab(k) {
+  if (k === 'list') replacing = null; // back on the list without picking: keep the typed item
   const b = btns.find((x) => x.dataset.k === k);
   btns.forEach((x) => x.setAttribute('aria-selected', String(x === b)));
   placePill(b);
