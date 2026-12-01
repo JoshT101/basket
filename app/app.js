@@ -59,12 +59,18 @@ async function load() {
 }
 
 // ---------- helpers for an item's prices ----------
+// A price older than two days (second-hand data, or a store we couldn't reach today) is shown faint
+// with its date, and never counts as the cheapest or goes into totals while a current price exists.
+// Old specials are the risk: a half price that has since ended can linger in second-hand data.
+const stale = (r) => r[ASOF] && (Date.parse(db.updated) - Date.parse(r[ASOF])) / 864e5 > 2;
 const rowsOf = (it) => STORE_KEYS.map((s) => it.rows[s]).filter(Boolean);
 const inStock = (it) => rowsOf(it).filter((r) => r[STOCK]);
-const cheapest = (it) => [...inStock(it)].sort((a, b) => a[PRICE] - b[PRICE])[0] || it.main;
-// The single cheapest in-stock store, or null when it ties with another (no 'winner' to bold).
+// The prices we trust for comparing: current ones, or old ones only when nothing current exists.
+const trusted = (it) => { const all = inStock(it), fresh = all.filter((r) => !stale(r)); return fresh.length ? fresh : all; };
+const cheapest = (it) => [...trusted(it)].sort((a, b) => a[PRICE] - b[PRICE])[0] || it.main;
+// The single cheapest trusted store, or null when it ties with another (no 'winner' to bold).
 function winner(it) {
-  const s = [...inStock(it)].sort((a, b) => a[PRICE] - b[PRICE]);
+  const s = [...trusted(it)].sort((a, b) => a[PRICE] - b[PRICE]);
   if (s.length < 2 || s[0][PRICE] === s[1][PRICE]) return null;
   return s[0];
 }
@@ -94,15 +100,14 @@ function storeUrl(r) {
   }
 }
 
-// A price older than two days shows its date, so nobody trusts a stale price.
-const stale = (r) => r[ASOF] && (Date.parse(db.updated) - Date.parse(r[ASOF])) / 864e5 > 2;
 
 function priceLines(it) {
   const best = winner(it);
   return rowsOf(it).map((r) => {
     const s = storeOf(r);
     const tag = r[WAS] ? `<span class="tag">${r[DEAL] === '1/2 price' ? '½' : 'Sale'}</span>` : '';
-    return `<span class="price${r === best ? ' best' : ''}${stale(r) ? ' old' : ''}">${tag}${money(r[PRICE])}${mark(s)}</span>`;
+    const old = stale(r) ? `<small class="when">${shortDate(r[ASOF])}</small>` : '';
+    return `<span class="price${r === best ? ' best' : ''}${stale(r) ? ' old' : ''}">${old}${stale(r) ? '' : tag}${money(r[PRICE])}${mark(s)}</span>`;
   }).join('');
 }
 
@@ -226,11 +231,21 @@ function toggleWatch(k) {
 // ---------- specials ----------
 ['storeSel', 'catSel', 'halfOnly'].forEach((id) => $('#' + id).addEventListener('change', renderSpecials));
 
+// Woolworths and Coles specials change every Wednesday. An old special recorded before the latest
+// Wednesday may have ended, so it isn't listed.
+function weekStart() {
+  const d = new Date(db.updated + 'T12:00:00');
+  d.setDate(d.getDate() - ((d.getDay() + 4) % 7)); // back to Wednesday
+  return d.toISOString().slice(0, 10);
+}
+
 function renderSpecials() {
   const cat = $('#catSel').value, store = $('#storeSel').value, half = $('#halfOnly').checked;
+  const since = weekStart();
   const list = [];
   for (const r of db.rows) {
     if (!r[WAS] || !r[STOCK]) continue;
+    if (stale(r) && r[ASOF] < since) continue;
     if (store && storeOf(r) !== store) continue;
     if (cat !== '' && r[CAT] !== Number(cat)) continue;
     const off = (r[WAS] - r[PRICE]) / r[WAS];
