@@ -28,17 +28,20 @@ for (const s of Object.values(raw)) s.date ??= date;
 let restock = null;
 try { restock = await loadRestock(); } catch (err) { console.error(`restock-prices unavailable: ${err.message}`); }
 
-// Coles: our own fetch first, restock-prices only fills the gaps.
-const colesIds = new Set(raw.coles.items.map((p) => p.id));
-const colesExtra = (restock?.products.coles ?? []).filter((p) => !colesIds.has(p.id));
+// Woolworths and Coles: our own fetch first, restock-prices only fills the gaps (dated, so the app shows it).
+const gaps = (store, shop) => {
+  const have = new Set(raw[store].items.map((p) => p.id));
+  return (restock?.products[shop] ?? []).filter((p) => !have.has(p.id)).map((p) => ({ ...p, asOf: restock.asOf[shop] }));
+};
 const byStore = {
-  woolies: raw.woolies.items.map((p) => ({ ...p, asOf: raw.woolies.date })),
+  // Each product's date is the day its price was read ('seen'), falling back to the file's date.
+  woolies: [...raw.woolies.items.map((p) => ({ ...p, asOf: p.seen ?? raw.woolies.date })), ...gaps('woolies', 'woolworths')],
   coles: [
-    ...raw.coles.items.map((p) => ({ ...p, asOf: raw.coles.date })),
-    ...colesExtra.map((p) => ({ ...p, asOf: restock.asOf.coles })),
+    ...raw.coles.items.map((p) => ({ ...p, asOf: p.seen ?? raw.coles.date })),
+    ...gaps('coles', 'coles'),
   ],
   aldi: (restock?.products.aldi ?? []).map((p) => ({ ...p, asOf: restock.asOf.aldi })),
-  iga: raw.iga.items.map((p) => ({ ...p, asOf: raw.iga.date })),
+  iga: raw.iga.items.map((p) => ({ ...p, asOf: p.seen ?? raw.iga.date })),
 };
 const all = Object.values(byStore).flat();
 if (!all.length) throw new Error('No data. Run the scraper first.');

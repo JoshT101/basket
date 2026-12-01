@@ -3,6 +3,7 @@
 //
 // What we take from it, and why (checked 01-12-2026 against the live sites):
 //  - ALDI: our only source, since ALDI blocks our requests. Collected weekly (Thursday).
+//  - Woolworths: ONLY for products our own fetch didn't reach (95.7% matched the live site).
 //  - Coles: ONLY for products our own Coles fetch didn't get. 97% of their Coles data is second-hand
 //    from hotprices.org, which misses specials (74% of prices matched Coles' site on the day we checked).
 //  - Past price history for Woolworths, Coles and ALDI, so 'good time to buy' and the inflated-special
@@ -34,7 +35,7 @@ export async function loadRestock({ log = console.log } = {}) {
       const prices = (p.prices ?? []).filter((x) => x.price > 0);
       if (!prices.length) continue;
       out.history[id] = prices.map((x) => [x.date, round(x.price), x.is_special && x.was_price > x.price ? round(x.was_price) : null]);
-      if (shop !== 'woolworths') out.products[shop].push(toProduct(p, shop, prices[prices.length - 1]));
+      out.products[shop].push(toProduct(p, shop, prices[prices.length - 1]));
     }
     log(`restock-prices: ${shop} ${rows.length} products, collected ${out.asOf[shop]}`);
   }
@@ -51,7 +52,7 @@ function toProduct(p, shop, last) {
   const size = p.size || (qty ? `${qty}${unit === 'ea' ? ' pack' : unit}` : '');
   return {
     id: PREFIX[shop] + p.store_product_id,
-    store: shop === 'aldi' ? 'aldi' : 'coles',
+    store: { woolworths: 'woolies', coles: 'coles', aldi: 'aldi' }[shop],
     name: [p.brand && !p.name.toLowerCase().startsWith(p.brand.toLowerCase()) ? titleCase(p.brand) : '', p.name].filter(Boolean).join(' '),
     brand: p.brand ? titleCase(p.brand) : '',
     size,

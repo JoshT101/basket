@@ -27,10 +27,19 @@ export class CookieJar {
 // block, so it throws straight away instead of retrying.
 export async function fetchJson(url, opts = {}, jar) {
   for (let attempt = 1; ; attempt++) {
-    const res = await fetch(url, {
-      ...opts,
-      headers: { 'User-Agent': UA, Accept: 'application/json', ...(jar ? { Cookie: jar.header() } : {}), ...opts.headers },
-    });
+    let res;
+    try {
+      res = await fetch(url, {
+        ...opts,
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+        headers: { 'User-Agent': UA, Accept: 'application/json', ...(jar ? { Cookie: jar.header() } : {}), ...opts.headers },
+      });
+    } catch (err) {
+      // No answer in 30 s (or a dropped connection): retry a few times, then give up on this request.
+      if (attempt >= 3) throw new Error(`no answer from ${url}: ${err.message}`);
+      await sleep(3000 * attempt);
+      continue;
+    }
     jar?.take(res);
     const type = res.headers.get('content-type') || '';
     if (res.status === 403 || res.status === 429 || (res.ok && !type.includes('json'))) {
@@ -43,6 +52,22 @@ export async function fetchJson(url, opts = {}, jar) {
 }
 
 export class BlockedError extends Error {}
+
+// Every request gives up after 30 s. On GitHub's servers a store sometimes just never answers.
+export const REQUEST_TIMEOUT_MS = 30000;
+
+// A plain fetch (for homepages) with the same 30 s limit.
+export const fetchPage = (url, headers = {}) =>
+  fetch(url, { headers: { 'User-Agent': UA, ...headers }, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+
+// Start the list at a different place each day, so if a store runs out of time it isn't always
+// the same aisles that miss out. Over a couple of days everything gets fresh prices.
+export function rotate(list, date = new Date()) {
+  if (!list.length) return list;
+  const day = Math.floor(date.getTime() / 864e5);
+  const k = day % list.length;
+  return [...list.slice(k), ...list.slice(0, k)];
+}
 
 // Turns a pack size like "500g", "1.25L", "6 x 375mL" or "12 pack" into { qty, unit }
 // where unit is g, ml or ea. Returns null when it can't tell.

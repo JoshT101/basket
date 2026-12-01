@@ -1,7 +1,7 @@
 // Coles scraper. coles.com.au is a Next.js site, so each category page has a plain JSON version
 // at /_next/data/<build>/en/browse/<category>.json. We read those, 48 products a page.
 // If Coles shows a bot check instead of JSON, fetchJson throws BlockedError and we stop.
-import { CookieJar, fetchJson, sleep, toStdUnitPrice, round, UA } from './lib.mjs';
+import { CookieJar, fetchJson, fetchPage, sleep, toStdUnitPrice, round, rotate } from './lib.mjs';
 
 // Coles shows a bot check after a quick burst of requests, so we go much slower: one page every
 // 6 seconds (about 50 minutes for the whole range). Still plain requests. If Coles blocks anyway, we stop.
@@ -17,9 +17,9 @@ const CATEGORIES = [
   ['household', 'Household'], ['health-beauty', 'Health & Beauty'], ['baby', 'Baby'], ['pet', 'Pet'],
 ];
 
-export async function scrapeColes({ quick = false, log = console.log } = {}) {
+export async function scrapeColes({ quick = false, log = console.log, deadline = Infinity } = {}) {
   const jar = new CookieJar();
-  const homeRes = await fetch(BASE, { headers: { 'User-Agent': UA } });
+  const homeRes = await fetchPage(BASE);
   jar.take(homeRes);
   const html = await homeRes.text();
   // The build id changes whenever Coles deploys their site, so read it fresh every run.
@@ -27,7 +27,9 @@ export async function scrapeColes({ quick = false, log = console.log } = {}) {
   if (!build) throw new Error('coles: could not find the site build id (site changed or blocked)');
 
   const products = new Map();
-  for (const [slug, label] of quick ? CATEGORIES.slice(0, 3) : CATEGORIES) {
+  let partial = false;
+  for (const [slug, label] of quick ? CATEGORIES.slice(0, 3) : rotate(CATEGORIES)) {
+    if (Date.now() > deadline) { partial = true; break; }
     log(`coles: ${label}`);
     for (let page = 1; ; page++) {
       const data = await fetchJson(`${BASE}/_next/data/${build}/en/browse/${slug}.json?slug=${slug}&page=${page}`, {}, jar);
@@ -40,10 +42,12 @@ export async function scrapeColes({ quick = false, log = console.log } = {}) {
       }
       const done = page * (res.pageSize || 48) >= (res.noOfResults || 0) || !(res.results?.length);
       await sleep(COLES_PACE_MS);
-      if (done || (quick && page >= 2)) break;
+      if (done || (quick && page >= 2) || Date.now() > deadline) break;
     }
   }
-  return [...products.values()];
+  const items = [...products.values()];
+  items.partial = partial;
+  return items;
 }
 
 function toProduct(r, category) {

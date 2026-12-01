@@ -10,13 +10,15 @@ export const IGA_STORE_ID = process.env.IGA_STORE_ID || '11195'; // default: IGA
 // Food and household. Liquor_Food is liquor, left out like at Coles.
 const SKIP_DEPTS = new Set(['Liquor_Food']);
 
-export async function scrapeIga({ quick = false, log = console.log } = {}) {
+export async function scrapeIga({ quick = false, log = console.log, deadline = Infinity } = {}) {
   // IGA's search stops at 10,000 results, so read the range twice: brands A to Z, then Z to A,
   // stopping once every product has been seen.
   const products = new Map();
   const seen = new Set();
+  let partial = false;
   for (const sort of ['brand', 'brand+desc']) {
     for (let skip = 0; skip < 10000; skip += 100) {
+      if (Date.now() > deadline) { partial = true; break; }
       const data = await fetchJson(`${API}/${IGA_STORE_ID}/categories/Grocery/search?take=100&skip=${skip}&sort=${sort}`);
       for (const x of data.items ?? []) {
         seen.add(x.productId);
@@ -28,9 +30,11 @@ export async function scrapeIga({ quick = false, log = console.log } = {}) {
       await sleep(PACE_MS);
       if (!data.items?.length || seen.size >= (data.total ?? 0) || (quick && skip >= 200)) break;
     }
-    if (quick) break;
+    if (quick || partial) break;
   }
-  return [...products.values()];
+  const items = [...products.values()];
+  items.partial = partial;
+  return items;
 }
 
 // IGA gives the special as a label ('20% Off', 'Save $2.00', '1/2 Price'), so the was-price is worked out from it.

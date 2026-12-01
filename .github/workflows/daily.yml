@@ -19,7 +19,7 @@ concurrency: daily-prices
 jobs:
   prices:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 80
     steps:
       - uses: actions/checkout@v4
 
@@ -36,6 +36,7 @@ jobs:
 
       - name: Fetch prices
         id: scrape
+        timeout-minutes: 55          # each store has its own budget; this is the backstop
         continue-on-error: true   # a blocked store keeps yesterday's file; we still publish
         env:
           IGA_STORE_ID: ${{ vars.IGA_STORE_ID }}   # your local IGA (repo Settings > Variables)
