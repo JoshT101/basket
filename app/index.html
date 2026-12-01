@@ -2,7 +2,9 @@
 <html lang="en-AU">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="robots" content="noindex">
 <meta name="theme-color" content="#FFFDF9">
 <title>Basket</title>
@@ -40,17 +42,8 @@
     <!-- Specials: this week's specials, biggest saving first -->
     <section class="page" data-p="specials">
       <header class="top"><h1>Specials</h1><p class="meta" id="specialsMeta"></p></header>
-      <div class="filters">
-        <label class="select"><span class="sr">Store</span>
-          <select id="storeSel"><option value="">Every store</option><option value="woolies">Woolworths</option><option value="coles">Coles</option><option value="aldi">ALDI</option><option value="iga">IGA</option></select>
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
-        </label>
-        <label class="select"><span class="sr">Aisle</span>
-          <select id="catSel"><option value="">Every aisle</option></select>
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
-        </label>
-        <label class="toggle"><input type="checkbox" id="halfOnly"><span>Half price</span></label>
-      </div>
+      <div class="chiprow"><div class="chips" id="specStores"></div></div>
+      <div class="chiprow"><div class="chips" id="specAisles"></div></div>
       <div class="list" id="specialsMine"></div>
       <div class="list" id="specials"></div>
     </section>

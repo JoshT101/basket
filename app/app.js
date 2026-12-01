@@ -51,7 +51,6 @@ async function load() {
     for (const r of list) itemOf.set(r[ID], it);
   }
   $('#updated').textContent = 'Prices from ' + new Date(db.updated + 'T12:00:00').toLocaleDateString('en-AU', { weekday: 'short', day: 'numeric', month: 'short' });
-  $('#catSel').insertAdjacentHTML('beforeend', db.cats.map((c, i) => `<option value="${i}">${esc(c)}</option>`).join(''));
   renderStoresButton();
   renderSearch();
   renderSpecials();
@@ -201,6 +200,20 @@ function pagedList(el, list, sub) {
   more();
 }
 
+// Aisles: each store names its categories differently ('Fruit & Veg', 'Fruit & Vegetable'), so they're
+// folded into one everyday set for browsing and for the Specials chips.
+const AISLES = [
+  ['Fruit & veg', /fruit|veg/i], ['Meat & seafood', /meat|poultry|seafood/i], ['Dairy & eggs', /dairy|egg/i],
+  ['Bakery', /bakery/i], ['Deli', /^deli/i], ['Pantry', /pantry|international/i], ['Freezer', /freez|frozen/i],
+  ['Snacks', /snack|confection/i], ['Drinks', /^drinks/i], ['Health & beauty', /health|beauty|personal/i],
+  ['Household', /household|cleaning/i], ['Baby', /^baby/i], ['Pet', /^pet/i],
+];
+let catAisle = null; // db.cats index -> AISLES index (or -1)
+const aisleOf = (catIdx) => {
+  catAisle ??= db.cats.map((c) => AISLES.findIndex(([, re]) => re.test(c)));
+  return catAisle[catIdx];
+};
+
 // Fresh aisles: a plain 'milk' or 'bread' usually means the everyday fresh one.
 const FRESH = /fruit|veg|dairy|egg|bakery|meat|poultry|seafood|deli/i;
 
@@ -235,17 +248,34 @@ function findItems(text) {
 }
 
 // Aisle chips: the aisles this search's results come from, most common first. Tapping one filters.
-let aisle = null, lastQuery = '';
+let aisle = null, lastQuery = '', browse = null; // browse: an AISLES index opened from the home screen
 $('#chips').addEventListener('click', (e) => {
   const c = e.target.closest('.chip'); if (!c) return;
+  if (c.dataset.back != null) { browse = null; renderSearch(); return; }
   aisle = c.dataset.cat === '' ? null : Number(c.dataset.cat);
   renderSearch();
 });
 
+// Browse an aisle: everything in it at my stores, the everyday ones (sold at more stores) first.
+function renderBrowse(el) {
+  $('#sortWrap').hidden = false;
+  $('#chips').innerHTML = `<button class="chip" data-back aria-label="Back to all aisles"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 6-6 6 6 6"/></svg>Aisles</button><button class="chip on">${esc(AISLES[browse][0])}</button>`;
+  let hits = items.filter((it) => countOf(it) && aisleOf(it.cat) === browse)
+    .sort((a, b) => countOf(b) - countOf(a) || a.name.length - b.name.length);
+  const sort = $('#sortSel').value;
+  if (sort === 'price') hits.sort((a, b) => lowOf(a) - lowOf(b));
+  if (sort === 'unit') {
+    const up = (it) => Math.min(...trusted(it).filter((r) => r[UPRICE] != null).map((r) => r[UPRICE]), Infinity);
+    hits.sort((a, b) => up(a) - up(b));
+  }
+  pagedList(el, hits);
+}
+
 function renderSearch() {
   const el = $('#results');
   $('#sortWrap').hidden = !q.value.trim();
-  if (!q.value.trim()) return renderHome(el);
+  if (!q.value.trim()) return browse != null ? renderBrowse(el) : renderHome(el);
+  browse = null;
   if (q.value.trim() !== lastQuery) { aisle = null; lastQuery = q.value.trim(); }
   let hits = findItems(q.value);
   const counts = new Map();
@@ -270,22 +300,60 @@ function renderSearch() {
 }
 
 // Search home: your watchlist (with what changed since you last looked), then what's in the data.
+// Each aisle tile shows a typical product: the best match with a photo for an everyday word.
+const AISLE_PHOTO = ['bananas', 'chicken breast fillets', 'full cream milk', 'white bread', 'shaved ham', 'spaghetti',
+  'frozen peas', 'potato chips', 'cola', 'toothpaste', 'toilet paper', 'nappies', 'dry dog food'];
+const aislePics = new Map();
+function aisleImage(i) {
+  if (!aislePics.has(i)) aislePics.set(i, findItems(AISLE_PHOTO[i]).find((it) => imgOf(it)) || null);
+  return aislePics.get(i);
+}
+
+// Search home: what's changed on your watchlist, this week's half-price specials, and the aisles.
 function renderHome(el) {
   const watched = watch.map((w) => [w, itemOf.get(w.k)]).filter(([, it]) => it && countOf(it));
-  const counts = myKeys().filter((s) => db.stores[s]).map((s) => `${db.stores[s].toLocaleString('en-AU')} ${STORES[s].name}`).join(', ');
   const credit = '<p class="credit">ALDI prices, some Coles prices and past price history come from <a href="https://github.com/d-plenty/restock-prices" target="_blank" rel="noopener">Restock</a>, an open-source price project.</p>';
-  if (!watched.length) {
-    el.onclick = null;
-    el.innerHTML = `<div class="empty"><b>Search ${counts.split(', ').length} stores</b>${counts}</div>${credit}`;
-    return;
-  }
   const changeOf = (w, it) => {
     const now = cheapest(it)[PRICE];
     if (w.seen == null || now === w.seen) return '';
     return now < w.seen ? `Down ${money(w.seen - now)}` : `Up ${money(now - w.seen)}`;
   };
-  el.innerHTML = `<h2 class="sect">Watching</h2>` + watched.map(([w, it]) => rowHtml(it, { note: changeOf(w, it) || undefined })).join('') + credit;
-  el.onclick = rowTap;
+
+  // Half price this week: current (not second-hand) half-price specials at my stores, everyday items first.
+  const since = weekStart(), seen = new Set(), half = [];
+  for (const r of db.rows) {
+    if (!r[WAS] || !r[STOCK] || stale(r) || !myStores.has(storeOf(r)) || r[PRICE] > r[WAS] * 0.51) continue;
+    const it = itemOf.get(r[ID]);
+    if (seen.has(it.key)) continue;
+    seen.add(it.key); half.push([it, r]);
+  }
+  half.sort((a, b) => countOf(b[0]) - countOf(a[0]) || (imgOf(b[0]) ? 1 : 0) - (imgOf(a[0]) ? 1 : 0));
+  const card = ([it, r]) => `<article class="row card" data-k="${esc(it.key)}" tabindex="0">
+      ${thumb(it)}
+      <span class="badge">½ price</span>
+      <span class="big">${money(r[PRICE])}<s>${money(r[WAS])}</s></span>
+      <span class="t">${esc(cleanName(it.main))}</span>
+      <span class="sub">${mark(storeOf(r))}${esc(STORES[storeOf(r)].name)}</span>
+      ${controlHtml(it)}
+    </article>`;
+
+  // Aisle tiles, each with a photo from one of its everyday products.
+  const tiles = AISLES.map(([label], i) => {
+    const pick = aisleImage(i);
+    if (!items.some((it) => aisleOf(it.cat) === i && countOf(it))) return '';
+    return `<button class="aisle" data-aisle="${i}">${pick ? thumb(pick) : '<span class="thumbw"></span>'}<span>${label}</span></button>`;
+  }).join('');
+
+  el.innerHTML =
+    (watched.length ? `<h2 class="sect">Watching</h2>${watched.map(([w, it]) => rowHtml(it, { note: changeOf(w, it) || undefined })).join('')}` : '') +
+    (half.length ? `<h2 class="sect">Half price this week<button class="seeAll" data-see="half">See all</button></h2><div class="strip">${half.slice(0, 12).map(card).join('')}</div>` : '') +
+    `<h2 class="sect">Browse aisles</h2><div class="aisles">${tiles}</div>` + credit;
+  el.onclick = (e) => {
+    const a = e.target.closest('.aisle');
+    if (a) { browse = Number(a.dataset.aisle); aisle = null; scrollTo(0, 0); renderSearch(); return; }
+    if (e.target.closest('[data-see]')) { specHalf = true; showTab('specials'); renderSpecials(); return; }
+    rowTap(e);
+  };
   // Seen now: next visit shows changes from today's prices.
   for (const [w, it] of watched) w.seenNext = cheapest(it)[PRICE];
 }
@@ -308,7 +376,17 @@ function toggleWatch(k) {
 }
 
 // ---------- specials ----------
-['storeSel', 'catSel', 'halfOnly'].forEach((id) => $('#' + id).addEventListener('change', renderSpecials));
+let specStore = '', specAisle = null, specHalf = false;
+$('#specStores').addEventListener('click', (e) => {
+  const c = e.target.closest('.chip'); if (!c) return;
+  if (c.dataset.half != null) specHalf = !specHalf; else specStore = c.dataset.store;
+  renderSpecials();
+});
+$('#specAisles').addEventListener('click', (e) => {
+  const c = e.target.closest('.chip'); if (!c) return;
+  specAisle = c.dataset.aisle === '' ? null : Number(c.dataset.aisle);
+  renderSpecials();
+});
 
 // Woolworths and Coles specials change every Wednesday. An old special recorded before the latest
 // Wednesday may have ended, so it isn't listed.
@@ -319,8 +397,14 @@ function weekStart() {
 }
 
 function renderSpecials() {
-  const cat = $('#catSel').value, store = $('#storeSel').value, half = $('#halfOnly').checked;
+  if (specStore && !myStores.has(specStore)) specStore = '';
+  const store = specStore, half = specHalf;
   const since = weekStart();
+  // Store chips (my stores only) with Half price at the end, then aisle chips for aisles that have specials.
+  $('#specStores').innerHTML = [`<button class="chip${store ? '' : ' on'}" data-store="">All stores</button>`,
+    ...myKeys().map((s) => `<button class="chip${store === s ? ' on' : ''}" data-store="${s}">${mark(s)}${STORES[s].name}</button>`),
+    `<button class="chip${half ? ' on' : ''}" data-half aria-pressed="${half}">½ price</button>`].join('');
+  const aisleCounts = new Map();
   // Things this person cares about: on the list, watched, or bought before.
   const mine = new Set([...list.map((x) => x.k), ...watch.map((w) => w.k), ...Object.keys(bought)].filter(Boolean).map((k) => itemOf.get(k)?.key));
   const all = [], yours = [];
@@ -328,13 +412,17 @@ function renderSpecials() {
     if (!r[WAS] || !r[STOCK] || !myStores.has(storeOf(r))) continue;
     if (stale(r) && r[ASOF] < since) continue;
     if (store && storeOf(r) !== store) continue;
-    if (cat !== '' && r[CAT] !== Number(cat)) continue;
     const off = (r[WAS] - r[PRICE]) / r[WAS];
     if (half && off < 0.49) continue;
+    const ai = aisleOf(r[CAT]);
+    aisleCounts.set(ai, (aisleCounts.get(ai) || 0) + 1);
+    if (specAisle != null && ai !== specAisle) continue;
     (mine.has(itemOf.get(r[ID])?.key) ? yours : all).push([off, r]);
   }
   all.sort((a, b) => b[0] - a[0]);
   yours.sort((a, b) => b[0] - a[0]);
+  $('#specAisles').innerHTML = [`<button class="chip${specAisle == null ? ' on' : ''}" data-aisle="">Every aisle</button>`,
+    ...AISLES.map(([label], i) => aisleCounts.get(i) ? `<button class="chip${specAisle === i ? ' on' : ''}" data-aisle="${i}">${label}</button>` : '').filter(Boolean)].join('');
   $('#specialsMeta').textContent = `${(all.length + yours.length).toLocaleString('en-AU')} on special`;
   // The row features the store with the special; the line underneath says how good it is.
   const sub = (it) => {
@@ -695,31 +783,42 @@ async function sheetQty(dir) {
   sheet.scrollTop = keep;
 }
 
-// Drag the sheet down by its top (handle or heading) to close it. It follows the finger, closes past
-// 110px or on a quick flick, and springs back otherwise. Only on phones (the sheet is a centred card on wide screens).
+// Drag the sheet down by its top (photo, handle or heading) to close it. While the finger is down the
+// sheet IS the finger (no transition). Dragging up meets resistance instead of a hard stop. On release it
+// closes past 30% of its height or on a quick flick (speed measured over the last ~80 ms, not the whole
+// drag), else it springs back. Phones only: on wide screens the sheet is a centred card.
 let drag = null, dragged = false;
 sheet.addEventListener('pointerdown', (e) => {
   if (innerWidth >= 700 || !e.target.closest('.grab, .hero, .shHead') || sheet.scrollTop > 0) return;
-  drag = { y: e.clientY, t: e.timeStamp, dy: 0 };
-  sheet.style.transition = 'none';
+  drag = { y: e.clientY, dy: 0, h: sheet.offsetHeight, samples: [[e.timeStamp, 0]] };
+  sheet.setAttribute('data-dragging', '');
   sheet.setPointerCapture(e.pointerId);
 });
 sheet.addEventListener('pointermove', (e) => {
   if (!drag) return;
-  drag.dy = Math.max(0, e.clientY - drag.y);
+  const raw = e.clientY - drag.y;
+  drag.dy = raw >= 0 ? raw : raw * 0.2; // rubber band upward
+  drag.samples.push([e.timeStamp, drag.dy]);
+  while (drag.samples.length > 2 && e.timeStamp - drag.samples[0][0] > 80) drag.samples.shift();
   sheet.style.transform = `translateY(${drag.dy}px)`;
 });
-const endDrag = (e) => {
+const endDrag = () => {
   if (!drag) return;
-  const fast = drag.dy / Math.max(1, e.timeStamp - drag.t) > 0.6;
-  const close = drag.dy > 110 || (fast && drag.dy > 30);
-  dragged = drag.dy > 4;
-  sheet.style.transition = '';
+  const [t0, y0] = drag.samples[0], [t1, y1] = drag.samples[drag.samples.length - 1];
+  const speed = (y1 - y0) / Math.max(1, t1 - t0); // px per ms, downward positive
+  const close = drag.dy > drag.h * 0.3 || (speed > 0.5 && drag.dy > 20);
+  dragged = Math.abs(drag.dy) > 4;
+  sheet.removeAttribute('data-dragging');
   if (close) {
-    // Carry on from where the finger let go, then close once it's off screen.
+    // Carry on from where the finger let go, on the sheet curve, then close once it's off screen.
     sheet.style.transform = 'translateY(100%)';
-    setTimeout(() => { sheet.close(); sheet.style.transform = ''; }, 260);
-  } else sheet.style.transform = '';
+    setTimeout(() => { sheet.close(); sheet.style.transform = ''; }, 320);
+  } else {
+    // Not far enough: back up, quicker than a full open.
+    sheet.style.transition = 'transform .3s cubic-bezier(.32,.72,0,1)';
+    sheet.style.transform = '';
+    setTimeout(() => { sheet.style.transition = ''; }, 320);
+  }
   drag = null;
 };
 sheet.addEventListener('pointerup', endDrag);
@@ -767,7 +866,7 @@ function fillSheet(k) {
   sheet.innerHTML = `<div class="sh">
     <div class="grab"></div>
     <button class="close" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
-    <div class="hero">${imgOf(it) ? `<img alt="" src="${esc(imgOf(it))}" onerror="this.remove()">` : ''}</div>
+    <div class="hero">${imgOf(it) ? `<img draggable="false" alt="" src="${esc(imgOf(it))}" onerror="this.remove()">` : ''}</div>
     <div class="shHead"><h2 id="sheetTitle">${esc(cleanName(r))}<small>${esc([r[SIZE], unitText(it)].filter(Boolean).join(' · '))}</small></h2></div>
     <div class="shPrice">
       <div>${top[WAS] && !stale(top) ? `<span class="badge">${dealText(top)}</span>` : ''}
@@ -904,10 +1003,7 @@ const storesDlg = $('#storesDlg');
 function renderStoresButton() {
   const n = myStores.size;
   $('#storesBtn').firstChild.textContent = n === STORE_KEYS.length ? 'All stores' : myKeys().map((s) => STORES[s].name).join(', ');
-  // The Specials store filter only offers my stores.
-  const sel = $('#storeSel'), was = sel.value;
-  sel.innerHTML = '<option value="">Every store</option>' + myKeys().map((s) => `<option value="${s}">${STORES[s].name}</option>`).join('');
-  sel.value = myStores.has(was) ? was : '';
+
 }
 $('#storesBtn').addEventListener('click', () => {
   $('#storesList').innerHTML = STORE_KEYS.map((s) => `<label class="storeOpt">${mark(s)}<span>${STORES[s].name}</span>
