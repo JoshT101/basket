@@ -69,8 +69,9 @@ npm test
 1. Create a GitHub repo and push this folder. Make it **public**: the daily run takes about an hour
    (Coles is slow on purpose), which is free and unlimited on a public repo but would use up a private
    repo's 2,000 free minutes. Only the code and price data are public, nothing personal.
-2. In Cloudflare: My Profile > API Tokens > Create Token > 'Edit Cloudflare Workers' template (it
-   includes Pages). Copy the token and your Account ID.
+2. In Cloudflare: User settings > API Tokens > Create Token > Custom token. Permission: Account,
+   Cloudflare Pages, Edit. Account Resources: Include, your account. Copy the token (shown once) and
+   your Account ID (the 32-character string after dash.cloudflare.com/ in the address bar).
 3. In the GitHub repo: Settings > Secrets and variables > Actions. Add `CLOUDFLARE_API_TOKEN` and
    `CLOUDFLARE_ACCOUNT_ID`.
 4. Settings > Secrets and variables > Actions > Variables: add `IGA_STORE_ID` with your local IGA's
