@@ -499,19 +499,22 @@ function renderList() {
   $('#totals').innerHTML = !live.length ? '' : `<div class="totals">${plans.map(planRow).join('')}
     <details class="each"><summary>Each shop</summary>${each}</details></div>${noPrice ? `<p class="chartNote">${noPrice}</p>` : ''}`;
 
-  const stepper = (x) => `<span class="stepper"><button data-act="minus" aria-label="One less"><svg viewBox="0 0 24 24"><path d="M6 12h12"/></svg></button><output>${x.n}</output><button data-act="plus" aria-label="One more"><svg viewBox="0 0 24 24"><path d="M12 6v12M6 12h12"/></svg></button></span>`;
+  const stepper = (x) => `<span class="qty"><button data-act="minus" aria-label="One less"><svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button><output>${x.n}</output><button data-act="plus" aria-label="One more"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button></span>`;
   const check = (x) => `<button class="check" data-act="tick" aria-label="${x.done ? 'Untick' : 'Tick off'}"><svg viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg></button>`;
   const li = (x) => {
     // A typed item: tapping it searches for it, and the product picked replaces it.
-    if (x.t) return `<div class="li${x.done ? ' done' : ''}" data-i="${list.indexOf(x)}">${check(x)}
-      <span class="nm" data-act="find"><span class="t">${esc(x.t)}</span><small>No price</small></span>${stepper(x)}<span class="prices"></span></div>`;
+    if (x.t) return `<div class="li${x.done ? ' done' : ''}" data-i="${list.indexOf(x)}">${check(x)}<span class="thumbw"></span>
+      <div class="info"><span class="t" data-act="find">${esc(x.t)}</span><small>No price</small>
+        <div class="bottom"><span class="lp"></span>${stepper(x)}</div></div></div>`;
     const it = itemOf.get(x.k), r = plan.pick.get(x);
     const where = !r ? `not at ${names(plan)}` : listView === 'one' && plan.stores.length > 1 ? STORES[storeOf(r)].name : '';
+    // Line total, with the price each when there's more than one.
+    const lp = r ? `<span class="lp${stale(r) ? ' old' : ''}"><b>${money(r[PRICE] * x.n)}</b>${mark(storeOf(r))}${x.n > 1 ? `<small>${money(r[PRICE])} each</small>` : ''}</span>` : '<span class="lp"></span>';
     return `<div class="li${x.done ? ' done' : ''}" data-i="${list.indexOf(x)}">
-      ${check(x)}
-      <span class="nm" data-act="open"><span class="t">${esc(cleanName(it.main))}</span><small>${esc([it.main[SIZE], where].filter(Boolean).join(' · '))}</small></span>
-      ${stepper(x)}
-      <span class="prices">${r ? `<span class="price best${stale(r) ? ' old' : ''}">${money(r[PRICE] * x.n)}${mark(storeOf(r))}</span>` : ''}</span>
+      ${check(x)}${thumb(it)}
+      <div class="info"><span class="t" data-act="open">${esc(cleanName(it.main))}</span>
+        <small>${esc([it.main[SIZE], where].filter(Boolean).join(' · '))}</small>
+        <div class="bottom">${lp}${stepper(x)}</div></div>
     </div>`;
   };
   const todo = live.filter((x) => !x.done), done = all.filter((x) => x.done);
@@ -549,9 +552,10 @@ function renderBuyAgain() {
     .sort((a, b) => b[1].n - a[1].n || (b[1].last > a[1].last ? 1 : -1)).slice(0, 8);
   $('#buyAgain').innerHTML = again.length ? `<h2 class="sect">Buy again</h2>${again.map(([it]) => {
     const b = cheapest(it);
-    return `<div class="li again"><span class="nm" data-k="${esc(it.key)}"><span class="t">${esc(cleanName(it.main))}</span><small>${esc(it.main[SIZE])}</small></span>
-      <span class="price">${money(b[PRICE])}${mark(storeOf(b))}</span>
-      <button class="addOne" data-k="${esc(it.key)}" aria-label="Add ${esc(cleanName(it.main))}"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button></div>`;
+    return `<div class="li again">${thumb(it)}
+      <div class="info"><span class="t nm" data-k="${esc(it.key)}">${esc(cleanName(it.main))}</span><small>${esc(it.main[SIZE])}</small>
+        <div class="bottom"><span class="lp"><b>${money(b[PRICE])}</b>${mark(storeOf(b))}</span>
+        <button class="addPill addOne" data-k="${esc(it.key)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Add</button></div></div></div>`;
   }).join('')}` : '';
 }
 $('#buyAgain').addEventListener('click', (e) => {
@@ -673,17 +677,29 @@ sheet.addEventListener('click', (e) => {
   if (e.target === sheet || e.target.closest('.close')) return sheet.close();
   const swap = e.target.closest('.swap'); if (swap) return openSheet(swap.dataset.k);
   if (e.target.closest('.watchBtn')) { toggleWatch(sheet.dataset.k); fillSheet(sheet.dataset.k); return; }
-  if (e.target.closest('.addBtn')) {
-    const k = sheet.dataset.k;
-    addToList(k); toast('Added to list'); fillSheet(k);
-  }
+  const qb = e.target.closest('[data-s]');
+  if (qb) sheetQty(qb.dataset.s);
 });
+
+// Add / stepper in the sheet: the same as on the rows, and removing the last one asks first.
+async function sheetQty(dir) {
+  const k = sheet.dataset.k, it = itemOf.get(k), entry = inList(k);
+  if (dir === 'plus') { addToList(k); if (!entry) toast('Added to list'); }
+  else if (entry.n > 1) { entry.n--; saveList(); }
+  else {
+    if (!(await confirmBox('Remove from list?', cleanName(it.main), 'Remove'))) return;
+    list = list.filter((x) => x !== entry); saveList();
+  }
+  const keep = sheet.scrollTop;
+  fillSheet(k);
+  sheet.scrollTop = keep;
+}
 
 // Drag the sheet down by its top (handle or heading) to close it. It follows the finger, closes past
 // 110px or on a quick flick, and springs back otherwise. Only on phones (the sheet is a centred card on wide screens).
 let drag = null, dragged = false;
 sheet.addEventListener('pointerdown', (e) => {
-  if (innerWidth >= 700 || !e.target.closest('.grab, .shHead') || sheet.scrollTop > 0) return;
+  if (innerWidth >= 700 || !e.target.closest('.grab, .hero, .shHead') || sheet.scrollTop > 0) return;
   drag = { y: e.clientY, t: e.timeStamp, dy: 0 };
   sheet.style.transition = 'none';
   sheet.setPointerCapture(e.pointerId);
@@ -744,20 +760,29 @@ function fillSheet(k) {
   if (hsr) chips.push(`<span class="chip usual">${hsr} health stars</span>`);
   const swaps = swapsFor(it);
   const e = inList(it.key), w = watching(it.key);
+  const top = cheapest(it), tie = !best && trusted(it).length > 1;
+  const add = e
+    ? `<span class="qty big"><button data-s="minus" aria-label="One less"><svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button><output>${e.n} on list</output><button data-s="plus" aria-label="One more"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button></span>`
+    : `<button class="addPill big" data-s="plus"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Add to list</button>`;
   sheet.innerHTML = `<div class="sh">
     <div class="grab"></div>
     <button class="close" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
-    <div class="shHead">${thumb(it, false)}
-      <h2 id="sheetTitle">${esc(cleanName(r))}<small>${esc([r[SIZE], db.cats[it.cat]].filter(Boolean).join(' · '))}</small></h2></div>
+    <div class="hero">${imgOf(it) ? `<img alt="" src="${esc(imgOf(it))}" onerror="this.remove()">` : ''}</div>
+    <div class="shHead"><h2 id="sheetTitle">${esc(cleanName(r))}<small>${esc([r[SIZE], unitText(it)].filter(Boolean).join(' · '))}</small></h2></div>
+    <div class="shPrice">
+      <div>${top[WAS] && !stale(top) ? `<span class="badge">${dealText(top)}</span>` : ''}
+        <span class="big">${money(top[PRICE])}${top[WAS] ? `<s>${money(top[WAS])}</s>` : ''}</span>
+        <span class="sub">${tie ? 'Same price at several' : `${mark(storeOf(top))}${STORES[storeOf(top)].name}`}${stale(top) ? ` · ${shortDate(top[ASOF])}` : ''}</span></div>
+    </div>
+    <div class="shActs">${add}
+      <button class="watchBtn${w ? ' on' : ''}" aria-pressed="${w}" aria-label="${w ? 'Stop watching' : 'Watch the price'}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3.5 2.6 5.3 5.9.9-4.3 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z"/></svg>${w ? 'Watching' : 'Watch'}</button>
+    </div>
+    <h3>Every store</h3>
     <div class="stores">${shown.map(storeRow).join('')}</div>
     <p class="chartNote">${shown.length === 1 ? `Only found at ${STORES[storeOf(shown[0])].name}. ` : ''}Online prices: shelf prices can differ${it.rows.iga && myStores.has('iga') && db.notes?.iga ? `, and IGA prices are for ${esc(db.notes.iga)}` : ''}.</p>
     ${chips.length ? `<div class="chips">${chips.join('')}</div>` : ''}
     <h3>Price history</h3><div id="chart"><p class="chartNote">Loading</p></div>
     ${swaps.length ? `<h3>Cheaper per ${swaps[0].per === 'ea' ? 'item' : swaps[0].per}</h3>${swaps.map((s) => `<button class="swap" data-k="${esc(s.it.key)}">${thumb(s.it)}<span class="nm"><span class="t">${esc(cleanName(s.r))}</span><small>${esc(s.r[SIZE])} · ${STORES[storeOf(s.r)].name} · ${money(s.r[PRICE])}</small></span><span class="per">${money(s.r[UPRICE])} / ${s.per === 'ea' ? 'each' : s.per}</span></button>`).join('')}` : ''}
-    <div class="shActs">
-      <button class="watchBtn${w ? ' on' : ''}" aria-pressed="${w}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3.5 2.6 5.3 5.9.9-4.3 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z"/></svg>${w ? 'Watching' : 'Watch'}</button>
-      <button class="addBtn${e ? ' in' : ''}">${e ? `On your list (${e.n}) · add another` : 'Add to list'}</button>
-    </div>
   </div>`;
 }
 
