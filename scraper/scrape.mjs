@@ -52,11 +52,16 @@ await Promise.all(Object.entries(STORES).map(async ([store, { scrape, budget }])
     await writeFile(`data/raw/${store}.json`, JSON.stringify({ date, items }));
     console.log(`${store}: ${items.length} products in ${Math.round((Date.now() - started) / 1000)}s`);
   } catch (err) {
-    failed++;
-    const why = err instanceof BlockedError ? 'BLOCKED (stopping, not working around it)' : 'FAILED';
-    console.error(`${store}: ${why}: ${err.message}`);
+    if (err instanceof BlockedError) {
+      // Expected sometimes (Coles blocks GitHub's servers): a warning on the run, no email.
+      // The app keeps that store's last good prices.
+      console.log(`::warning::${store} blocked the fetch (stopping, not working around it). Using its last good prices.`);
+    } else {
+      failed++;
+      console.error(`${store}: FAILED: ${err.message}`);
+    }
   }
 }));
-// Exit code 1 makes the GitHub Action show red, which emails you that a store needs a look.
-// The build step still runs on whatever data we have.
+// Exit code 1 (a store broke, not just blocked) makes the run go red, which emails you.
+// The build and publish steps still run on whatever data we have.
 process.exitCode = failed ? 1 : 0;

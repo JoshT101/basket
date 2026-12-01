@@ -77,5 +77,5 @@ jobs:
       - name: Flag a failed store
         if: steps.scrape.outcome == 'failure'
         run: |
-          echo "::error::A store scrape failed or was blocked. The app is running on that store's last good prices."
+          echo "::error::A store's fetch broke (its site may have changed). The app is running on that store's last good prices."
           exit 1
